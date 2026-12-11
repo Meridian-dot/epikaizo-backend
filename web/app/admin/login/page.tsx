@@ -59,12 +59,9 @@ export default function LoginPage() {
       {/* Hotel doodles, like a chat-app wallpaper */}
       <HotelDoodles className="text-[#3E160C]/[0.13]" />
 
-      {/* Meridian watermark. PLACEHOLDER wordmark: swap for Meridian's real logo file when there is one. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 flex select-none items-center justify-center">
-        <div className="-rotate-12 text-center text-[#3E160C]/[0.06]">
-          <MeridianMark className="mx-auto h-40 w-40 sm:h-56 sm:w-56" />
-          <p className="text-[18vw] font-black leading-none tracking-[0.15em] sm:text-[12vw]">MERIDIAN</p>
-        </div>
+      {/* Meridian watermark: the "Meridian." wordmark from Meridian_Logo.docx, faint and tilted. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 flex select-none items-center justify-center opacity-[0.07]">
+        <MeridianLogo className="-rotate-12 text-[22vw] sm:text-[16vw]" />
       </div>
 
       {/* useSearchParams needs a Suspense wrapper in Next.js */}
@@ -88,19 +85,18 @@ export default function LoginPage() {
       </section>
 
       <p className="relative mt-6 flex items-center gap-2 text-xs text-[#3E160C]/70">
-        <MeridianMark className="h-4 w-4" /> Designed and built by <span className="font-semibold tracking-wider">MERIDIAN</span>
+        Designed and built by <MeridianLogo className="text-base" />
       </p>
     </main>
   );
 }
 
-// PLACEHOLDER Meridian mark: a globe with its meridian lines. Replace with the real logo.
-function MeridianMark({ className }: { className?: string }) {
+// Meridian's logo (from Meridian_Logo.docx): "Meridian" in bold Century Schoolbook,
+// navy #1D3658, with a gold #CBA84D full stop. Drawn as text so it stays sharp at any size.
+function MeridianLogo({ className = "" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 48 48" className={className} fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden>
-      <circle cx="24" cy="24" r="20" />
-      <ellipse cx="24" cy="24" rx="9" ry="20" />
-      <path d="M24 4 v40 M4 24 h40" />
-    </svg>
+    <span className={`inline-block font-bold leading-none ${className}`} style={{ fontFamily: '"Century Schoolbook", "TeX Gyre Schola", "New Century Schoolbook", Georgia, serif' }}>
+      <span className="text-[#1D3658]">Meridian</span><span className="text-[#CBA84D]">.</span>
+    </span>
   );
 }
