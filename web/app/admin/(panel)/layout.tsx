@@ -14,7 +14,8 @@ import { ErrorBox, Loading } from "@/components/admin/ui";
 
 type NavItem = { href: string; label: string; badge?: (s: Summary) => number | undefined; managerOnly?: boolean };
 const NAV: NavItem[] = [
-  { href: "/admin", label: "Home" },
+  { href: "/admin", label: "Dashboard" },
+  { href: "/admin/calendar", label: "Calendar" },
   { href: "/admin/bookings/rooms", label: "Room bookings", badge: (s) => s.pendingRoomRequests },
   { href: "/admin/bookings/tables", label: "Table bookings", badge: (s) => s.pendingTableRequests },
   { href: "/admin/orders", label: "Food orders", badge: (s) => s.newOrders },
@@ -71,7 +72,8 @@ function AdminShell({ children }: { children: ReactNode }) {
   return (
     <AdminContext.Provider value={{ user, summary, refreshSummary }}>
       <div className="min-h-screen bg-stone-100 text-stone-900">
-        <header className="flex items-center justify-between gap-3 bg-[#3E160C] px-4 py-3 text-white">
+        {/* The header and the sidebar stay put while the page scrolls. */}
+        <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-3 bg-[#3E160C] px-4 text-white">
           <button className="rounded border border-white/40 px-3 py-1 md:hidden" onClick={() => setMenuOpen(!menuOpen)}>Menu</button>
           <span className="font-bold tracking-wide text-[#B9942C]">EPIKAIZO ADMIN</span>
           <span className="ml-auto text-sm">
@@ -81,7 +83,7 @@ function AdminShell({ children }: { children: ReactNode }) {
         </header>
 
         <div className="md:flex">
-          <nav className={`${menuOpen ? "block" : "hidden"} border-b border-stone-200 bg-white md:block md:min-h-[calc(100vh-52px)] md:w-60 md:border-b-0 md:border-r`}>
+          <nav className={`${menuOpen ? "block" : "hidden"} sticky top-[52px] z-20 md:self-start max-h-[calc(100vh-52px)] overflow-y-auto border-b border-stone-200 bg-white md:block md:h-[calc(100vh-52px)] md:w-60 md:shrink-0 md:border-b-0 md:border-r`}>
             <ul className="p-2">
               {items.map((n) => {
                 const count = summary && n.badge ? n.badge(summary) : undefined;
@@ -100,7 +102,7 @@ function AdminShell({ children }: { children: ReactNode }) {
               })}
             </ul>
           </nav>
-          <main className="flex-1 p-4 md:p-8">{children}</main>
+          <main className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
         </div>
       </div>
     </AdminContext.Provider>

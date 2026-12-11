@@ -1,6 +1,10 @@
 // web/app/admin/(panel)/bookings/tables/page.tsx  ->  /admin/bookings/tables
 "use client";
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { BookingCalendar } from "@/components/admin/BookingCalendar";
+import { OffsiteTableForm } from "@/components/admin/OffsiteForms";
+import { OffsiteReminder, UnconfirmedTables } from "@/components/admin/Reminders";
 import type { BookingStatus } from "@/types/api";
 import { decideTableBooking, getTableBookings } from "@/lib/admin-api";
 import { useLoad } from "@/lib/use-load";
@@ -12,7 +16,11 @@ import { Button, Card, ErrorBox, Field, inputClass, Loading, PageTitle, StatusBa
 
 export default function TableBookingsPage() {
   const { refreshSummary } = useAdmin();
-  const [date, setDate] = useState(todayInWindhoek());
+  const startDate = useSearchParams().get("date");
+  const [date, setDate] = useState(startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? startDate : todayInWindhoek());
+  const [calendarKey, setCalendarKey] = useState(0);
+  const waiting = useLoad(() => getTableBookings({ status: "pending", pageSize: 100 }), [calendarKey]);
+  const upcoming = waiting.data?.items.filter((b) => b.date >= todayInWindhoek()) ?? [];
   const [status, setStatus] = useState<"" | BookingStatus>("");
   const [q, setQ] = useState("");
   const list = useLoad(
@@ -21,8 +29,14 @@ export default function TableBookingsPage() {
   );
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <PageTitle>Table bookings</PageTitle>
+      {waiting.data && <UnconfirmedTables items={upcoming} total={upcoming.length} />}
+      <OffsiteReminder kind="tables" href="#offsite" />
+      <BookingCalendar mode="tables" onPickDay={setDate} reloadKey={calendarKey} />
+      <OffsiteTableForm date={date || undefined} onSaved={() => { setCalendarKey((k) => k + 1); list.reload(); }} />
+      <div className="max-w-3xl space-y-4">
+      <h2 className="pt-2 text-xl font-bold text-[#3E160C]">Bookings by day</h2>
       <Card>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Date">
@@ -78,13 +92,14 @@ export default function TableBookingsPage() {
                   status={b.status}
                   guestName={b.guestName}
                   decide={(action, message) => decideTableBooking(b.id, action, message)}
-                  onDone={() => { list.reload(); refreshSummary(); }}
+                  onDone={() => { list.reload(); refreshSummary(); setCalendarKey((k) => k + 1); }}
                 />
               </div>
             </Card>
           </li>
         ))}
       </ul>
+      </div>
     </div>
   );
 }

@@ -6,11 +6,12 @@
 //   GET /public/menu           categories with items
 //   GET /public/content/:key   page text (home, about, rooms, restaurant, events, contact)
 //   GET /public/settings       contact details, hours, ordering times
+//   POST /public/visits        counts a page view for the dashboard's stats
 import { Router } from "express";
-import { and, asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { menuCategories, menuItems, pageContent, photos, roomSetups, roomTypes, siteSettings } from "../db/schema.js";
+import { menuCategories, menuItems, pageContent, photos, roomSetups, roomTypes, siteSettings, siteVisits } from "../db/schema.js";
 import { HttpError } from "../middleware/errors.js";
 import { CONTENT_KEYS } from "../lib/content.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "../lib/settings.js";
@@ -147,4 +148,28 @@ publicRouter.get("/settings", async (_req, res) => {
       preOrderNoticeHours: Math.round((s.restaurant.preOrderNoticeMinutes / 60) * 10) / 10,
     },
   });
+});
+
+// Page views for the dashboard's "Site visits" numbers. The website sends one per page it shows,
+// with newSession: true on the first page of a visit. Nothing about the visitor is stored:
+// just a counter per day and page.
+const VisitBody = z.object({
+  path: z.string().trim().max(200).regex(/^\/[A-Za-z0-9\-_/]*$/, "Send the page path, e.g. /rooms"),
+  newSession: z.boolean().optional(),
+});
+
+publicRouter.post("/visits", async (req, res) => {
+  const { path, newSession } = VisitBody.parse(req.body);
+  // Group /rooms/family-suite etc. under one path per room, and trim a trailing slash.
+  const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Windhoek" }).format(new Date());
+  const sessions = newSession ? 1 : 0;
+  await db
+    .insert(siteVisits)
+    .values({ day, path: clean, views: 1, sessions })
+    .onConflictDoUpdate({
+      target: [siteVisits.day, siteVisits.path],
+      set: { views: sql`${siteVisits.views} + 1`, sessions: sql`${siteVisits.sessions} + ${sessions}` },
+    });
+  res.status(204).end();
 });

@@ -15,6 +15,13 @@
       "when": 1795603646017,
       "tag": "0001_admin_api",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796981966141,
+      "tag": "0002_dashboard_extras",
+      "breakpoints": true
     }
   ]
 }

@@ -2,12 +2,12 @@
 // Every route here needs a logged-in session (see middleware/auth.ts).
 // Response shapes follow web/types/api.ts (Docking Spec v1.1).
 //
-// Built: summary, rooms + setups + amenities, photo upload + photos, menu, page content,
+// Built: summary, brief, stats, calendar, rooms + setups + amenities, photo upload + photos, menu, page content,
 //        settings, users, room/table bookings (list + confirm/decline/cancel), blocked dates.
 // Not built yet: food orders (no table yet;
 //        GET /admin/orders returns an empty list).
 import { Router } from "express";
-import { and, asc, count, desc, eq, gt, ilike, inArray, lt, lte, max, min, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, max, min, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { db } from "../db/index.js";
@@ -25,6 +25,7 @@ import {
   roomTypeAmenities,
   roomTypes,
   siteSettings,
+  siteVisits,
   tableBookings,
 } from "../db/schema.js";
 import { HttpError } from "../middleware/errors.js";
@@ -229,12 +230,36 @@ adminRouter.get("/amenities", async (_req, res) => {
   res.json(await db.select().from(amenities).orderBy(asc(amenities.name)));
 });
 
+// Icon names match the drawings on the website (epikaizo-frontend RoomVisuals.tsx)
+// and the dashboard's picker (web/components/admin/AmenityIcon.tsx). null = a plain dot.
+const IconName = z.string().trim().regex(/^[a-z0-9-]{1,40}$/, "Choose an icon from the list.").nullable();
+
 adminRouter.post("/amenities", async (req, res) => {
-  const { name } = z.object({ name: Name }).parse(req.body);
+  const { name, icon } = z.object({ name: Name, icon: IconName.optional() }).parse(req.body);
   const [existing] = await db.select().from(amenities).where(ilike(amenities.name, name));
   if (existing) throw new HttpError(409, "conflict", "Already used", { name: ["This amenity already exists."] });
-  const [a] = await db.insert(amenities).values({ name }).returning();
+  const [a] = await db.insert(amenities).values({ name, icon: icon ?? null }).returning();
   res.status(201).json(a);
+});
+
+adminRouter.patch("/amenities/:id", async (req, res) => {
+  const amenityId = id(req.params);
+  const changes = z.object({ name: Name, icon: IconName }).partial().parse(req.body);
+  if (changes.name) {
+    const [clash] = await db.select().from(amenities).where(and(ilike(amenities.name, changes.name), ne(amenities.id, amenityId)));
+    if (clash) throw new HttpError(409, "conflict", "Already used", { name: ["This amenity already exists."] });
+  }
+  const [a] = Object.keys(changes).length
+    ? await db.update(amenities).set(changes).where(eq(amenities.id, amenityId)).returning()
+    : await db.select().from(amenities).where(eq(amenities.id, amenityId));
+  if (!a) throw notFound("That amenity");
+  res.json(a);
+});
+
+// Also removes it from every room (room_type_amenities cascades).
+adminRouter.delete("/amenities/:id", async (req, res) => {
+  await db.delete(amenities).where(eq(amenities.id, id(req.params)));
+  res.status(204).end();
 });
 
 // ---------------------------------------------------------------------------
@@ -679,6 +704,7 @@ async function loadTableBookings(where: SQL | undefined, limit: number, offset: 
     phone: b.phone,
     notes: b.notes,
     status: b.status,
+    source: b.source,
     preOrderReference: null, // pre-orders are not built yet
     decidedAt: b.decidedAt,
     decidedBy: b.decidedBy ? { id: b.decidedBy, name: names.get(b.decidedBy) ?? "" } : null,
@@ -737,6 +763,7 @@ async function loadBlocked(where?: SQL) {
     endDate: b.endDate,
     units: b.units,
     reason: b.reason,
+    source: b.source as "blocked" | "offsite",
   }));
 }
 
@@ -763,6 +790,8 @@ adminRouter.post("/blocked-dates", async (req, res) => {
       endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       units: z.number().int().min(1),
       reason: Text(500),
+      // "offsite" = booked by phone, walk-in or another website. Optional: old dashboards don't send it.
+      source: z.enum(["blocked", "offsite"]).optional(),
     })
     .refine((b) => b.endDate > b.startDate, { message: "The end date must be after the start date.", path: ["endDate"] })
     .parse(req.body);
@@ -784,4 +813,185 @@ adminRouter.delete("/blocked-dates/:id", async (req, res) => {
 adminRouter.get("/orders", (req, res) => {
   const f = Paging.parse(req.query);
   res.json({ items: [], total: 0, page: f.page, pageSize: f.pageSize });
+});
+
+// ---------------------------------------------------------------------------
+// Table bookings entered by staff (phone, walk-in, another website).
+// Saved as confirmed, so they take seats like any confirmed online booking.
+// ---------------------------------------------------------------------------
+const TABLE_SOURCES = ["phone", "walk_in", "offsite"] as const;
+const randomRef = (prefix: string) =>
+  `EPK-${prefix}-${Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("")}`;
+
+adminRouter.post("/bookings/tables", async (req, res) => {
+  const body = z
+    .object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      timeSlot: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, e.g. 19:00"),
+      partySize: z.number().int().min(1).max(500),
+      guestName: Name,
+      phone: Text(50),
+      email: Text(200).optional(),
+      notes: Text(2000).optional(),
+      source: z.enum(TABLE_SOURCES),
+    })
+    .parse(req.body);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const reference = randomRef("T");
+    if (await db.query.tableBookings.findFirst({ where: eq(tableBookings.reference, reference) })) continue;
+    const [b] = await db
+      .insert(tableBookings)
+      .values({
+        reference,
+        date: body.date,
+        timeSlot: body.timeSlot,
+        partySize: body.partySize,
+        guestName: body.guestName,
+        phone: body.phone,
+        email: body.email ?? "",
+        notes: body.notes ?? "",
+        source: body.source,
+        status: "confirmed",
+        decidedBy: req.user!.id,
+        decidedAt: new Date(),
+      })
+      .returning();
+    res.status(201).json((await loadTableBookings(eq(tableBookings.id, b.id), 1, 0))[0]);
+    return;
+  }
+  throw new HttpError(500, "server_error", "Could not make a booking reference. Please try again.");
+});
+
+// ---------------------------------------------------------------------------
+// Dashboard home: today's brief, reminders and stats; the calendar.
+// ---------------------------------------------------------------------------
+const addDaysIso = (d: string, n: number) => {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};
+const dayRange = (from: string, toExclusive: string) => {
+  const out: string[] = [];
+  for (let d = from; d < toExclusive; d = addDaysIso(d, 1)) out.push(d);
+  return out;
+};
+const NOT_CANCELLED = ["pending", "confirmed", "expired"] as const;
+
+// Everything staff need at a glance today, plus bookings still waiting for an answer.
+adminRouter.get("/brief", async (_req, res) => {
+  const today = windhoekToday();
+  const tomorrow = addDaysIso(today, 1);
+  const confirmed = eq(roomBookings.status, "confirmed");
+  const [arrivals, departures, inHouse, arrivalsTomorrow, unconfirmedRooms] = await Promise.all([
+    loadRoomBookings(and(confirmed, eq(roomBookings.checkIn, today)), [asc(roomBookings.guestName)], 100, 0),
+    loadRoomBookings(and(confirmed, eq(roomBookings.checkOut, today)), [asc(roomBookings.guestName)], 100, 0),
+    loadRoomBookings(and(confirmed, lte(roomBookings.checkIn, today), gt(roomBookings.checkOut, today)), [asc(roomBookings.checkOut)], 200, 0),
+    loadRoomBookings(and(confirmed, eq(roomBookings.checkIn, tomorrow)), [asc(roomBookings.guestName)], 100, 0),
+    loadRoomBookings(inArray(roomBookings.status, ["pending", "expired"]), [asc(roomBookings.checkIn)], 20, 0),
+  ]);
+  const [tablesToday, unconfirmedTables] = await Promise.all([
+    loadTableBookings(and(eq(tableBookings.date, today), inArray(tableBookings.status, ["pending", "confirmed"])), 200, 0),
+    loadTableBookings(and(eq(tableBookings.status, "pending"), gte(tableBookings.date, today)), 20, 0),
+  ]);
+  const [[{ rooms: totalRooms }], offsiteTonight, [{ unconfirmedRoomCount }], [{ unconfirmedTableCount }]] = await Promise.all([
+    db.select({ rooms: sql<number>`coalesce(sum(${roomTypes.totalUnits}), 0)::int` }).from(roomTypes).where(eq(roomTypes.isActive, true)),
+    loadBlocked(and(lte(blockedDates.startDate, today), gt(blockedDates.endDate, today))),
+    db.select({ unconfirmedRoomCount: count() }).from(roomBookings).where(inArray(roomBookings.status, ["pending", "expired"])),
+    db.select({ unconfirmedTableCount: count() }).from(tableBookings).where(and(eq(tableBookings.status, "pending"), gte(tableBookings.date, today))),
+  ]);
+  const offsiteUnits = offsiteTonight.filter((b) => b.source === "offsite").reduce((n, b) => n + b.units, 0);
+  const blockedUnits = offsiteTonight.filter((b) => b.source !== "offsite").reduce((n, b) => n + b.units, 0);
+  res.json({
+    date: today,
+    totalRooms,
+    roomsOccupiedTonight: inHouse.length + offsiteUnits,
+    roomsBlockedTonight: blockedUnits,
+    guestsInHouse: inHouse.reduce((n, b) => n + b.guests, 0),
+    arrivals,
+    departures,
+    arrivalsTomorrow: arrivalsTomorrow.length,
+    offsiteTonight: offsiteTonight.filter((b) => b.source === "offsite"),
+    tablesToday,
+    coversToday: tablesToday.filter((b) => b.status === "confirmed").reduce((n, b) => n + b.partySize, 0),
+    mealsDue: [], // food orders are not built yet (no orders table)
+    unconfirmed: { rooms: unconfirmedRooms, tables: unconfirmedTables, roomCount: unconfirmedRoomCount, tableCount: unconfirmedTableCount },
+  });
+});
+
+// Numbers over the last N days (today included), with one point per day for the charts.
+adminRouter.get("/stats", async (req, res) => {
+  const { days } = z.object({ days: z.coerce.number().int().refine((d) => [7, 30, 90, 365].includes(d)).default(30) }).parse(req.query);
+  const to = addDaysIso(windhoekToday(), 1); // exclusive
+  const from = addDaysIso(to, -days);
+  const dates = dayRange(from, to);
+  const createdDay = sql<string>`to_char((${roomBookings.createdAt} at time zone 'Africa/Windhoek')::date, 'YYYY-MM-DD')`;
+
+  const [visits, requests, stays, blocks, tables, [{ rooms: totalRooms }]] = await Promise.all([
+    db.select({ day: sql<string>`to_char(${siteVisits.day}, 'YYYY-MM-DD')`, views: sql<number>`sum(${siteVisits.views})::int`, sessions: sql<number>`sum(${siteVisits.sessions})::int` })
+      .from(siteVisits).where(and(gte(siteVisits.day, from), lt(siteVisits.day, to))).groupBy(siteVisits.day),
+    db.select({ day: createdDay, n: count() }).from(roomBookings)
+      .where(and(sql`(${roomBookings.createdAt} at time zone 'Africa/Windhoek')::date >= ${from}`, sql`(${roomBookings.createdAt} at time zone 'Africa/Windhoek')::date < ${to}`))
+      .groupBy(createdDay),
+    db.select({ checkIn: roomBookings.checkIn, checkOut: roomBookings.checkOut }).from(roomBookings)
+      .where(and(eq(roomBookings.status, "confirmed"), lt(roomBookings.checkIn, to), gt(roomBookings.checkOut, from))),
+    db.select({ startDate: blockedDates.startDate, endDate: blockedDates.endDate, units: blockedDates.units }).from(blockedDates)
+      .where(and(eq(blockedDates.source, "offsite"), lt(blockedDates.startDate, to), gt(blockedDates.endDate, from))),
+    db.select({ date: tableBookings.date, partySize: tableBookings.partySize }).from(tableBookings)
+      .where(and(eq(tableBookings.status, "confirmed"), gte(tableBookings.date, from), lt(tableBookings.date, to))),
+    db.select({ rooms: sql<number>`coalesce(sum(${roomTypes.totalUnits}), 0)::int` }).from(roomTypes).where(eq(roomTypes.isActive, true)),
+  ]);
+
+  const series = dates.map((date) => {
+    const v = visits.find((x) => x.day === date);
+    const roomsBooked =
+      stays.filter((b) => b.checkIn <= date && date < b.checkOut).length +
+      blocks.filter((b) => b.startDate <= date && date < b.endDate).reduce((n, b) => n + b.units, 0);
+    const t = tables.filter((x) => x.date === date);
+    return {
+      date,
+      views: v?.views ?? 0,
+      sessions: v?.sessions ?? 0,
+      roomRequests: requests.find((x) => x.day === date)?.n ?? 0,
+      roomsBooked,
+      tableBookings: t.length,
+      covers: t.reduce((n, x) => n + x.partySize, 0),
+    };
+  });
+  const sum = (k: keyof (typeof series)[number]) => series.reduce((n, d) => n + (d[k] as number), 0);
+  const roomNights = sum("roomsBooked");
+  res.json({
+    days,
+    from,
+    to,
+    totalRooms,
+    totals: {
+      views: sum("views"),
+      sessions: sum("sessions"),
+      roomRequests: sum("roomRequests"),
+      roomNights,
+      occupancy: totalRooms ? Math.round((roomNights / (totalRooms * days)) * 1000) / 10 : 0, // percent
+      tableBookings: sum("tableBookings"),
+      covers: sum("covers"),
+    },
+    series,
+  });
+});
+
+// Everything on the calendar between two dates (to is exclusive): room stays that touch
+// the range, table bookings, and blocked or off-site rooms. Declined and cancelled are left out.
+adminRouter.get("/calendar", async (req, res) => {
+  const { from, to } = z
+    .object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
+    .refine((q) => q.from < q.to && dayRange(q.from, q.to).length <= 62, { message: "Ask for at most 62 days.", path: ["to"] })
+    .parse(req.query);
+  const [rooms, tables, blocks, [{ rooms: totalRooms }]] = await Promise.all([
+    loadRoomBookings(
+      and(inArray(roomBookings.status, [...NOT_CANCELLED]), lte(roomBookings.checkIn, to), gte(roomBookings.checkOut, from)),
+      [asc(roomBookings.checkIn)], 1000, 0,
+    ),
+    loadTableBookings(and(inArray(tableBookings.status, [...NOT_CANCELLED]), gte(tableBookings.date, from), lt(tableBookings.date, to)), 1000, 0),
+    loadBlocked(and(lt(blockedDates.startDate, to), gt(blockedDates.endDate, from))),
+    db.select({ rooms: sql<number>`coalesce(sum(${roomTypes.totalUnits}), 0)::int` }).from(roomTypes).where(eq(roomTypes.isActive, true)),
+  ]);
+  res.json({ from, to, totalRooms, rooms, tables, blocks });
 });

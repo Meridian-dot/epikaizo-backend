@@ -202,6 +202,9 @@ export const blockedDates = pgTable("blocked_dates", {
   endDate: date("end_date").notNull(),
   units: integer("units").notNull().default(1),
   reason: text("reason").notNull().default(""),
+  // "blocked" = out of use (repairs, painting). "offsite" = booked somewhere else
+  // (phone, walk-in, Booking.com...). Both take the rooms out of availability the same way.
+  source: text("source").notNull().default("blocked"),
   createdAt: timestamps.createdAt,
 });
 
@@ -230,11 +233,28 @@ export const tableBookings = pgTable(
     phone: text("phone").notNull(),
     notes: text("notes").notNull().default(""),
     status: bookingStatus("status").notNull().default("pending"),
+    // "website" = sent by a guest online. Anything else was entered by staff
+    // ("phone", "walk_in", "offsite") and counts against the slot's seats the same way.
+    source: text("source").notNull().default("website"),
     decidedBy: integer("decided_by").references(() => adminUsers.id),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [index("table_bookings_slot_idx").on(t.date, t.timeSlot)],
+);
+
+// ---------- Website visits (for the dashboard's stats) ----------
+// One row per day and page. No IP addresses or cookies are stored:
+// "visits" counts page views, "sessions" counts new browser sessions (first page of a visit).
+export const siteVisits = pgTable(
+  "site_visits",
+  {
+    day: date("day").notNull(),
+    path: text("path").notNull(),
+    views: integer("views").notNull().default(0),
+    sessions: integer("sessions").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.path] })],
 );
 
 // ---------- Editable page text (home, about, contact) ----------

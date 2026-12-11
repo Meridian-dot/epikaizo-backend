@@ -22,6 +22,7 @@ import {
 import { env } from "../env.js";
 import { sectionsToBody, type PageSection } from "../lib/content.js";
 import { DEFAULT_SETTINGS } from "../lib/settings.js";
+import { REAL_MENU } from "./menu-data.js";
 
 if (env.NODE_ENV === "production") {
   console.error("Refusing to seed a production database.");
@@ -118,25 +119,21 @@ async function seed() {
       { isGallery: true, url: placeholder("Garden"), alt: "Garden", sortOrder: 2 },
     ]);
 
-    // --- Menu (fake) ---
-    const [breakfast, mains, drinks] = await tx
-      .insert(menuCategories)
-      .values([
-        { name: "Breakfast", sortOrder: 1 },
-        { name: "Mains", sortOrder: 2 },
-        { name: "Drinks", sortOrder: 3 },
-      ])
-      .returning();
-
-    await tx.insert(menuItems).values([
-      { categoryId: breakfast.id, name: "Full breakfast", description: "Eggs, bacon, sausage, toast. Placeholder.", price: 145, sortOrder: 1 },
-      { categoryId: breakfast.id, name: "Yoghurt and granola", description: "Placeholder.", price: 85, dietaryTags: ["vegetarian"], sortOrder: 2 },
-      { categoryId: mains.id, name: "Grilled kapana platter", description: "Placeholder.", price: 165, sideOptions: ["Chips", "Pap"], sortOrder: 1 },
-      { categoryId: mains.id, name: "Vegetable curry", description: "Placeholder.", price: 135, dietaryTags: ["vegetarian", "vegan"], sortOrder: 2 },
-      { categoryId: mains.id, name: "Oryx steak", description: "Placeholder.", price: 245, isAvailable: false, sortOrder: 3 },
-      { categoryId: drinks.id, name: "Fresh juice", description: "Placeholder.", price: 45, sortOrder: 1 },
-      { categoryId: drinks.id, name: "Filter coffee", description: "Placeholder.", price: 30, sortOrder: 2 },
-    ]);
+    // --- Menu: the restaurant's real menu (menu-data.ts) ---
+    for (const [i, section] of REAL_MENU.entries()) {
+      const [cat] = await tx.insert(menuCategories).values({ name: section.name, sortOrder: i + 1 }).returning();
+      await tx.insert(menuItems).values(
+        section.items.map((d, j) => ({
+          categoryId: cat.id,
+          name: d.name,
+          description: d.description ?? "",
+          price: d.price,
+          dietaryTags: d.dietaryTags ?? [],
+          sideOptions: d.sideOptions ?? [],
+          sortOrder: j + 1,
+        })),
+      );
+    }
 
     // --- Restaurant booking rules (fake until Dev C confirms with the client) ---
     await tx.insert(restaurantSettings).values({
@@ -176,7 +173,7 @@ async function seed() {
       .onConflictDoUpdate({ target: adminUsers.username, set: { passwordHash, role: "manager" } });
   });
 
-  console.log("Seed complete: 3 room types, 5 setups, 6 amenities, 3 menu categories, 7 menu items, 6 pages, settings.");
+  console.log(`Seed complete: 3 room types, 5 setups, 6 amenities, the real menu (${REAL_MENU.length} sections), 6 pages, settings.`);
   console.log(`Dev admin login: ${DEV_ADMIN_USERNAME} / ${DEV_ADMIN_PASSWORD} (dev only)`);
 }
 

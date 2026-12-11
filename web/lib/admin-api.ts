@@ -4,7 +4,7 @@
 import { api, ApiError } from "./api";
 import * as mock from "./admin-mock-data";
 import type {
-  AdminRoom, AdminSetup, Amenity, BlockedDate, BookingAction, BookingStatus, ContentKey, IsoDate, MenuCategory,
+  AdminRoom, AdminSetup, Amenity, BlockedDate, Brief, CalendarData, Stats, StatsDays, TableBookingSource, BookingAction, BookingStatus, ContentKey, IsoDate, MenuCategory,
   MenuItem, Order, OrderStatus, OrderType, PageContent, PageSection, Paged, Photo, Role, RoomBooking, SiteSettings,
   Summary, TableBooking, Upload, User,
 } from "@/types/api";
@@ -145,16 +145,31 @@ export const updateRoom = (id: number, changes: Partial<RoomInput>) =>
 export const getAmenities = () =>
   mocked("rooms") ? fake(() => [...mock.amenities].sort((a, b) => a.name.localeCompare(b.name))) : call<Amenity[]>("/admin/amenities");
 
-export const createAmenity = (name: string) =>
+export const createAmenity = (name: string, icon: string | null = null) =>
   mocked("rooms")
     ? fake(() => {
         if (mock.amenities.some((a) => a.name.toLowerCase() === name.toLowerCase()))
           throw new ApiError(409, "conflict", "Already used", { name: ["This amenity already exists."] });
-        const a: Amenity = { id: nextId(mock.amenities), name, icon: null };
+        const a: Amenity = { id: nextId(mock.amenities), name, icon };
         mock.amenities.push(a);
         return a;
       })
-    : call<Amenity>("/admin/amenities", json("POST", { name }));
+    : call<Amenity>("/admin/amenities", json("POST", { name, icon }));
+
+// Change an amenity's name or icon. It changes on every room that has it, and on the website.
+export const updateAmenity = (id: number, changes: Partial<Pick<Amenity, "name" | "icon">>) =>
+  mocked("rooms")
+    ? fake(() => { const a = mock.amenities.find((x) => x.id === id); if (!a) throw notFound(); Object.assign(a, changes); return a; })
+    : call<Amenity>(`/admin/amenities/${id}`, json("PATCH", changes));
+
+// Removes it from every room too.
+export const deleteAmenity = (id: number) =>
+  mocked("rooms")
+    ? fake(() => {
+        mock.amenities.splice(mock.amenities.findIndex((a) => a.id === id), 1);
+        for (const r of mock.rooms) r.amenityIds = r.amenityIds.filter((x) => x !== id);
+      })
+    : call<void>(`/admin/amenities/${id}`, { method: "DELETE" });
 
 // Setups and prices. This is where the owner sets prices.
 export type SetupInput = Pick<AdminSetup, "name" | "maxGuests" | "pricePerNight" | "onRequest"> & Partial<Pick<AdminSetup, "sortOrder">>;
@@ -536,3 +551,99 @@ export const setOrderStatus = (id: number, status: OrderStatus, message?: string
         return o;
       })
     : call<Order>(`/admin/orders/${id}`, json("PATCH", { status, message: message || undefined }));
+
+// ---------------------------------------------------------------------------
+// Table bookings staff type in (phone, walk-in, another website). Saved as confirmed.
+// ---------------------------------------------------------------------------
+export type StaffTableBookingInput = { date: IsoDate; timeSlot: string; partySize: number; guestName: string;
+  phone: string; email?: string; notes?: string; source: Exclude<TableBookingSource, "website"> };
+
+export const createTableBooking = (body: StaffTableBookingInput) =>
+  mocked("tableBookings")
+    ? fake(() => {
+        const user = requireMockRole();
+        const b: TableBooking = {
+          id: nextId(mock.tableBookings), reference: `EPK-T-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+          email: "", notes: "", ...body, status: "confirmed", preOrderReference: null,
+          decidedAt: stamp(), decidedBy: { id: user.id, name: user.name }, createdAt: stamp(),
+        };
+        mock.tableBookings.push(b);
+        return b;
+      })
+    : call<TableBooking>("/admin/bookings/tables", json("POST", body));
+
+// ---------------------------------------------------------------------------
+// Dashboard home: today's brief, stats, and the calendar
+// ---------------------------------------------------------------------------
+const mockToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Windhoek" }).format(new Date());
+const isoPlus = (d: IsoDate, n: number) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const mockTotalRooms = () => mock.rooms.filter((r) => r.isActive).reduce((n, r) => n + r.totalUnits, 0);
+
+export const getBrief = () =>
+  mocked("summary")
+    ? fake((): Brief => {
+        const today = mockToday();
+        const ok = mock.roomBookings.filter((b) => b.status === "confirmed");
+        const inHouse = ok.filter((b) => b.checkIn <= today && today < b.checkOut);
+        const blocks = mock.blockedDates.filter((b) => b.startDate <= today && today < b.endDate);
+        const offsite = blocks.filter((b) => b.source === "offsite");
+        const tablesToday = mock.tableBookings.filter((b) => b.date === today && ["pending", "confirmed"].includes(b.status));
+        const unRooms = mock.roomBookings.filter((b) => b.status === "pending" || b.status === "expired").sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+        const unTables = mock.tableBookings.filter((b) => b.status === "pending" && b.date >= today);
+        return {
+          date: today, totalRooms: mockTotalRooms(),
+          roomsOccupiedTonight: inHouse.length + offsite.reduce((n, b) => n + b.units, 0),
+          roomsBlockedTonight: blocks.filter((b) => b.source !== "offsite").reduce((n, b) => n + b.units, 0),
+          guestsInHouse: inHouse.reduce((n, b) => n + b.guests, 0),
+          arrivals: ok.filter((b) => b.checkIn === today), departures: ok.filter((b) => b.checkOut === today),
+          arrivalsTomorrow: ok.filter((b) => b.checkIn === isoPlus(today, 1)).length,
+          offsiteTonight: offsite, tablesToday,
+          coversToday: tablesToday.filter((b) => b.status === "confirmed").reduce((n, b) => n + b.partySize, 0),
+          mealsDue: mock.orders.filter((o) => ["received", "accepted", "ready", "out_for_delivery"].includes(o.status)),
+          unconfirmed: { rooms: unRooms.slice(0, 20), tables: unTables.slice(0, 20), roomCount: unRooms.length, tableCount: unTables.length },
+        };
+      })
+    : call<Brief>("/admin/brief");
+
+export const getStats = (days: StatsDays) =>
+  mocked("summary")
+    ? fake((): Stats => {
+        const to = isoPlus(mockToday(), 1);
+        const from = isoPlus(to, -days);
+        // PRACTICE DATA: made-up visit numbers so the charts have something to show.
+        const series = Array.from({ length: days }, (_, i) => {
+          const date = isoPlus(from, i);
+          const views = 20 + ((i * 37) % 45);
+          const t = mock.tableBookings.filter((b) => b.status === "confirmed" && b.date === date);
+          return {
+            date, views, sessions: Math.round(views * 0.6),
+            roomRequests: mock.roomBookings.filter((b) => b.createdAt.slice(0, 10) === date).length,
+            roomsBooked: mock.roomBookings.filter((b) => b.status === "confirmed" && b.checkIn <= date && date < b.checkOut).length
+              + mock.blockedDates.filter((b) => b.source === "offsite" && b.startDate <= date && date < b.endDate).reduce((n, b) => n + b.units, 0),
+            tableBookings: t.length, covers: t.reduce((n, b) => n + b.partySize, 0),
+          };
+        });
+        const sum = (k: keyof (typeof series)[number]) => series.reduce((n, d) => n + (d[k] as number), 0);
+        const totalRooms = mockTotalRooms();
+        return {
+          days, from, to, totalRooms, series,
+          totals: { views: sum("views"), sessions: sum("sessions"), roomRequests: sum("roomRequests"), roomNights: sum("roomsBooked"),
+            occupancy: totalRooms ? Math.round((sum("roomsBooked") / (totalRooms * days)) * 1000) / 10 : 0,
+            tableBookings: sum("tableBookings"), covers: sum("covers") },
+        };
+      })
+    : call<Stats>(`/admin/stats?days=${days}`);
+
+// from and to are calendar dates; to is NOT included. At most 62 days.
+export const getCalendar = (from: IsoDate, to: IsoDate) =>
+  mocked("roomBookings")
+    ? fake((): CalendarData => {
+        const live = (s: BookingStatus) => s === "pending" || s === "confirmed" || s === "expired";
+        return {
+          from, to, totalRooms: mockTotalRooms(),
+          rooms: mock.roomBookings.filter((b) => live(b.status) && b.checkIn <= to && b.checkOut >= from),
+          tables: mock.tableBookings.filter((b) => live(b.status) && b.date >= from && b.date < to),
+          blocks: mock.blockedDates.filter((b) => b.startDate < to && b.endDate > from),
+        };
+      })
+    : call<CalendarData>(`/admin/calendar?from=${from}&to=${to}`);

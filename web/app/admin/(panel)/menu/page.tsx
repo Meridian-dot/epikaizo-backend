@@ -21,6 +21,8 @@ export default function MenuPage() {
   const categories = useLoad(getCategories);
   const items = useLoad(() => getMenuItems());
   const [editing, setEditing] = useState<MenuItem | "new" | null>(null);
+  const [newIn, setNewIn] = useState<number | undefined>(); // section the new dish goes in
+  const [editorKey, setEditorKey] = useState(0); // bump to open a fresh, empty editor
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [toDelete, setToDelete] = useState<{ kind: "category"; c: MenuCategory } | { kind: "item"; i: MenuItem } | null>(null);
@@ -54,18 +56,22 @@ export default function MenuPage() {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <PageTitle action={<Button onClick={() => setEditing("new")}>Add a dish</Button>}>Menu</PageTitle>
+      <PageTitle action={<Button onClick={() => { setNewIn(undefined); setEditing("new"); }}>Add a dish</Button>}>Menu</PageTitle>
       {error && <ErrorBox message={error} />}
 
       {categories.data!.map((c) => (
         <Card key={c.id}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold">{c.name}</h2>
-            <span className="flex gap-2">
+            <h2 className="text-lg font-bold">{c.name} <span className="text-sm font-normal text-stone-500">({items.data!.filter((i) => i.categoryId === c.id).length} dishes)</span></h2>
+            <span className="flex flex-wrap gap-2">
+              <Button onClick={() => { setNewIn(c.id); setEditing("new"); }}>+ Add a dish here</Button>
               <Button variant="secondary" onClick={() => rename(c)}>Rename</Button>
               <Button variant="secondary" onClick={() => setToDelete({ kind: "category", c })}>Delete section</Button>
             </span>
           </div>
+          {!items.data!.some((i) => i.categoryId === c.id) && (
+            <p className="rounded-lg bg-stone-50 p-3 text-sm text-stone-600">No dishes in this section yet. Use “+ Add a dish here”.</p>
+          )}
           <ul className="divide-y divide-stone-200">
             {items.data!.filter((i) => i.categoryId === c.id).map((i) => (
               <li key={i.id} className="flex flex-wrap items-center gap-3 py-3">
@@ -91,7 +97,10 @@ export default function MenuPage() {
 
       {editing && (
         <ItemEditor
+          key={editing === "new" ? `new-${newIn ?? ""}-${editorKey}` : editing.id}
+          onAddAnother={(categoryId) => { setNewIn(categoryId); setEditing("new"); setEditorKey((k) => k + 1); }}
           item={editing === "new" ? null : editing}
+          defaultCategoryId={newIn}
           categories={categories.data!}
           onClose={() => setEditing(null)}
           onSaved={() => { reloadAll(); }}
@@ -119,12 +128,12 @@ export default function MenuPage() {
   );
 }
 
-function ItemEditor({ item, categories, onClose, onSaved, onDelete }: {
-  item: MenuItem | null; categories: MenuCategory[]; onClose: () => void; onSaved: () => void; onDelete: (i: MenuItem) => void;
+function ItemEditor({ item, defaultCategoryId, categories, onClose, onSaved, onDelete, onAddAnother }: {
+  item: MenuItem | null; defaultCategoryId?: number; onAddAnother: (categoryId: number) => void; categories: MenuCategory[]; onClose: () => void; onSaved: () => void; onDelete: (i: MenuItem) => void;
 }) {
   const [current, setCurrent] = useState<MenuItem | null>(item);
   const [form, setForm] = useState({
-    categoryId: String(item?.categoryId ?? categories[0]?.id ?? ""),
+    categoryId: String(item?.categoryId ?? defaultCategoryId ?? categories[0]?.id ?? ""),
     name: item?.name ?? "", description: item?.description ?? "", price: item ? String(item.price) : "",
     dietaryTags: item?.dietaryTags ?? ([] as DietaryTag[]), isAvailable: item?.isAvailable ?? true,
     sides: (item?.sideOptions ?? []).join(", "),
@@ -197,6 +206,14 @@ function ItemEditor({ item, categories, onClose, onSaved, onDelete }: {
         </fieldset>
         <Button onClick={save} busy={busy}>{current ? "Save dish" : "Create dish"}</Button>
 
+        {current && !item && (
+          <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-green-900">
+            <p>“{current.name}” is on the menu now. Add a photo below if you have one.</p>
+            <button className="mt-2 font-medium underline" onClick={() => onAddAnother(current.categoryId)}>
+              + Add another dish to {categories.find((c) => c.id === current.categoryId)?.name ?? "this section"}
+            </button>
+          </div>
+        )}
         {current && (
           <>
             <hr />
