@@ -4,11 +4,13 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import type { AdminRoom, AdminSetup, Amenity } from "@/types/api";
-import { createAmenity, createRoom, createSetup, getAmenities, getRoom, updateRoom, updateSetup, type RoomInput } from "@/lib/admin-api";
+import { createAmenity, createRoom, createSetup, getAmenities, getRoom, updateAmenity, updateRoom, updateSetup, type RoomInput } from "@/lib/admin-api";
 import { errorMessage, fieldErrors, useLoad } from "@/lib/use-load";
 import { money } from "@/lib/format";
 import { ApiError } from "@/lib/api";
 import { PhotoManager } from "@/components/admin/PhotoManager";
+import { AmenityIcon } from "@/components/admin/AmenityIcon";
+import { IconPicker } from "@/components/admin/IconPicker";
 import { Button, Card, ErrorBox, Field, inputClass, Loading, PageTitle, SuccessBox, Toggle } from "@/components/admin/ui";
 
 export default function RoomEditPage() {
@@ -57,6 +59,9 @@ function RoomForm({ room, amenities, onAmenitiesChanged, onSaved }: {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newAmenity, setNewAmenity] = useState("");
+  const [newIcon, setNewIcon] = useState<string | null>(null);
+  // Which amenity's icon picker is open: an id, "new" for the add box, or null.
+  const [picking, setPicking] = useState<number | "new" | null>(null);
 
   const set = (key: keyof typeof form, value: unknown) => { setForm({ ...form, [key]: value }); setSaved(false); };
 
@@ -89,13 +94,21 @@ function RoomForm({ room, amenities, onAmenitiesChanged, onSaved }: {
   async function addAmenity() {
     if (!newAmenity.trim()) return;
     try {
-      const a = await createAmenity(newAmenity.trim());
+      const a = await createAmenity(newAmenity.trim(), newIcon);
       setNewAmenity("");
+      setNewIcon(null);
+      setPicking(null);
       set("amenityIds", [...form.amenityIds, a.id]);
       onAmenitiesChanged();
     } catch (err) {
       setError(fieldErrors(err).name ?? errorMessage(err));
     }
+  }
+
+  // Icons are saved straight away: the amenity is shared by every room that has it.
+  async function changeIcon(a: Amenity, icon: string | null) {
+    setPicking(null);
+    try { await updateAmenity(a.id, { icon }); onAmenitiesChanged(); } catch (err) { setError(errorMessage(err)); }
   }
 
   const toggleAmenity = (aid: number) =>
@@ -121,19 +134,34 @@ function RoomForm({ room, amenities, onAmenitiesChanged, onSaved }: {
       </Card>
 
       <Card>
-        <h2 className="mb-3 text-lg font-bold">What the room has</h2>
+        <h2 className="mb-1 text-lg font-bold">What the room has</h2>
+        <p className="mb-3 text-sm text-stone-600">Tick what this room has. The icons show on the website next to each one. Tap an icon to change it (it changes for every room).</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {amenities.map((a) => (
-            <label key={a.id} className="flex min-h-11 items-center gap-2">
-              <input type="checkbox" className="h-5 w-5" checked={form.amenityIds.includes(a.id)} onChange={() => toggleAmenity(a.id)} />
-              {a.name}
-            </label>
+            <div key={a.id} className={`rounded-lg border px-2 ${form.amenityIds.includes(a.id) ? "border-amber-300 bg-amber-50/50" : "border-stone-200"}`}>
+              <div className="flex min-h-11 items-center gap-2">
+                <button type="button" title="Change icon" aria-label={`Change the icon for ${a.name}`}
+                  className="rounded-md p-1 hover:bg-amber-100" onClick={() => setPicking(picking === a.id ? null : a.id)}>
+                  <AmenityIcon icon={a.icon} />
+                </button>
+                <label className="flex flex-1 items-center gap-2">
+                  <input type="checkbox" className="h-5 w-5" checked={form.amenityIds.includes(a.id)} onChange={() => toggleAmenity(a.id)} />
+                  {a.name}
+                </label>
+              </div>
+              {picking === a.id && <IconPicker value={a.icon} onPick={(icon) => changeIcon(a, icon)} onClose={() => setPicking(null)} />}
+            </div>
           ))}
         </div>
         <div className="mt-3 flex gap-2">
+          <button type="button" title="Choose an icon" aria-label="Choose an icon for the new amenity"
+            className="rounded-lg border border-stone-300 bg-white p-2 hover:bg-amber-50" onClick={() => setPicking(picking === "new" ? null : "new")}>
+            <AmenityIcon icon={newIcon} />
+          </button>
           <input className={inputClass} placeholder="Add something new, e.g. Desk" value={newAmenity} onChange={(e) => setNewAmenity(e.target.value)} />
           <Button variant="secondary" onClick={addAmenity}>Add</Button>
         </div>
+        {picking === "new" && <IconPicker value={newIcon} onPick={(icon) => { setNewIcon(icon); setPicking(null); }} onClose={() => setPicking(null)} />}
       </Card>
 
       <Button type="submit" busy={busy}>{room ? "Save changes" : "Create room type"}</Button>

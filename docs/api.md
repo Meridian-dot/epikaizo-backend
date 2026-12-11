@@ -182,6 +182,7 @@ Same data as above, in the shapes the public website uses (`epikaizo-frontend/sr
 | `GET /public/menu` | Categories with `sortOrder`; items with `categoryId`, `sortOrder`, `sideOptions` |
 | `GET /public/content/:key` | `{ key, title, body, subtitle, sections, updatedAt }` |
 | `GET /public/settings` | Contact details, check-in/out, restaurant hours, food-order times (built from the dashboard settings; three fields are placeholders) |
+| `POST /public/visits` | Body `{ path: "/rooms", newSession?: true }`, 204. Counts a page view per day and path in `site_visits` for the dashboard stats. No IPs or cookies stored. The website sends it through a Server Action |
 
 ## Admin endpoints
 
@@ -198,7 +199,10 @@ All need a logged-in session: `POST /auth/login` sets an httpOnly cookie (`epk_s
 | `GET /admin/summary` | Staff | Counts for the dashboard home (orders are 0 until orders exist) |
 | `GET, POST /admin/rooms`; `GET, PATCH /admin/rooms/:id` | Staff | Includes hidden rooms. Body `{ name, description, totalUnits, amenityIds, isActive?, sortOrder? }`. Slug is made from the name on create and kept on rename |
 | `POST /admin/rooms/:id/setups`; `PATCH /admin/setups/:id` | Staff | `{ name, maxGuests, pricePerNight, onRequest, isActive?, sortOrder? }`. Updates `room_types.price_per_night` (cheapest active setup) and `max_guests` (largest) |
-| `GET, POST /admin/amenities` | Staff | |
+| `GET, POST /admin/amenities`; `PATCH, DELETE /admin/amenities/:id` | Staff | `{ name, icon? }`. `icon` is a drawing name shared with the website (`wifi`, `aircon`, `tv`, `bath`, `shower`, `kettle`, `parking`, ... see `web/components/admin/AmenityIcon.tsx`) or `null`. Delete also removes it from every room |
+| `GET /admin/brief` | Staff | Today: rooms booked tonight (confirmed stays + off-site), guests staying, arrivals/departures (lists), tables today, meals due (empty until orders exist), and `unconfirmed` room/table requests |
+| `GET /admin/stats?days=7\|30\|90\|365` | Staff | Totals and one point per day: page views, visits, room requests, rooms booked per night (confirmed + off-site), occupancy %, table bookings, covers |
+| `GET /admin/calendar?from=&to=` | Staff | Up to 62 days, `to` excluded. `{ totalRooms, rooms, tables, blocks }`; declined and cancelled left out |
 | `POST /admin/uploads` | Staff | Multipart, field `file`. JPEG, PNG or WebP, max 5 MB (checked by content). Saved in `api/uploads/` (gitignored), served at `GET /uploads/<name>`. Returns `{ url, width, height }`; `url` uses `PUBLIC_API_URL` (default `http://localhost:4000`) |
 | `GET /admin/photos?gallery=true`; `POST /admin/photos`; `PATCH, DELETE /admin/photos/:id`; `PUT /admin/photos/order` | Staff | Attach by URL: `{ url, alt, roomTypeId | menuItemId | isGallery }` |
 | `GET, POST /admin/menu/categories`; `PATCH, DELETE /admin/menu/categories/:id` | Staff | Delete refuses (409 `not_empty`) while dishes remain |
@@ -207,8 +211,9 @@ All need a logged-in session: `POST /auth/login` sets an httpOnly cookie (`epk_s
 | `GET /admin/settings` / `PUT /admin/settings` | Staff / Manager | Whole `SiteSettings` object. PUT also updates `restaurant_settings` |
 | `GET, POST /admin/users`; `PATCH, DELETE /admin/users/:id` | Manager | Can't delete yourself or the last manager |
 | `GET /admin/bookings/rooms`, `GET, PATCH /admin/bookings/rooms/:id` | Staff | List with filters; PATCH `{ action: confirm | decline | cancel }`. No guest email yet; `setup` is a placeholder until bookings store a setup |
-| `GET /admin/bookings/tables`, `PATCH /admin/bookings/tables/:id` | Staff | Same |
-| `GET, POST /admin/blocked-dates`; `DELETE /admin/blocked-dates/:id` | Staff | |
+| `GET /admin/bookings/tables`, `PATCH /admin/bookings/tables/:id` | Staff | Same. Items include `source` (`website`, `phone`, `walk_in`, `offsite`) |
+| `POST /admin/bookings/tables` | Staff | A booking staff took by phone, walk-in or elsewhere: `{ date, timeSlot, partySize, guestName, phone, email?, notes?, source: phone\|walk_in\|offsite }`. Saved as confirmed |
+| `GET, POST /admin/blocked-dates`; `DELETE /admin/blocked-dates/:id` | Staff | Optional `source`: `blocked` (default, out of use) or `offsite` (booked by phone/walk-in/another website). Both are subtracted by `GET /rooms/:id/availability` |
 | `GET /admin/orders` | Staff | Always an empty list for now |
 
 ### Still to build

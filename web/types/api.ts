@@ -95,9 +95,30 @@ export interface RoomBooking { id: number; reference: string; roomType: { id: nu
 export interface TableBooking { id: number; reference: string; date: IsoDate; timeSlot: TimeOfDay;
   partySize: number; guestName: string; email: string; phone: string; notes: string;
   status: BookingStatus; preOrderReference: string | null; decidedAt: Timestamp | null;
-  decidedBy: DecidedBy | null; createdAt: Timestamp }
+  decidedBy: DecidedBy | null; createdAt: Timestamp;
+  source?: TableBookingSource } // "website" unless staff entered it
+export type TableBookingSource = "website" | "phone" | "walk_in" | "offsite";
+export type BlockSource = "blocked" | "offsite";
 export interface BlockedDate { id: number; roomTypeId: number; roomTypeName: string;
-  startDate: IsoDate; endDate: IsoDate; units: number; reason: string } // endDate exclusive
+  startDate: IsoDate; endDate: IsoDate; units: number; reason: string;
+  source?: BlockSource } // endDate exclusive. "offsite" = booked by phone, walk-in or another website
+
 export interface Summary { pendingRoomRequests: number; pendingTableRequests: number;
   newOrders: number; ordersInProgress: number; arrivalsToday: number;
   departuresToday: number; tableBookingsToday: number }
+
+// ---- Dashboard home and calendar (GET /admin/brief, /admin/stats, /admin/calendar) ----
+export interface Brief { date: IsoDate; totalRooms: number; roomsOccupiedTonight: number;
+  roomsBlockedTonight: number; guestsInHouse: number; arrivals: RoomBooking[]; departures: RoomBooking[];
+  arrivalsTomorrow: number; offsiteTonight: BlockedDate[]; tablesToday: TableBooking[]; coversToday: number;
+  mealsDue: Order[];
+  unconfirmed: { rooms: RoomBooking[]; tables: TableBooking[]; roomCount: number; tableCount: number } }
+export type StatsDays = 7 | 30 | 90 | 365;
+export interface StatsDay { date: IsoDate; views: number; sessions: number; roomRequests: number;
+  roomsBooked: number; tableBookings: number; covers: number }
+export interface Stats { days: StatsDays; from: IsoDate; to: IsoDate; totalRooms: number;
+  totals: { views: number; sessions: number; roomRequests: number; roomNights: number;
+    occupancy: number; tableBookings: number; covers: number };
+  series: StatsDay[] }
+export interface CalendarData { from: IsoDate; to: IsoDate; totalRooms: number;
+  rooms: RoomBooking[]; tables: TableBooking[]; blocks: BlockedDate[] }

@@ -3,7 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { BookingStatus } from "@/types/api";
-import { getRoomBookings, type RoomBookingFilters } from "@/lib/admin-api";
+import { getRoomBookings, getRooms, type RoomBookingFilters } from "@/lib/admin-api";
+import { BookingCalendar } from "@/components/admin/BookingCalendar";
+import { OffsiteRoomForm } from "@/components/admin/OffsiteForms";
+import { OffsiteReminder, UnconfirmedRooms } from "@/components/admin/Reminders";
 import { useLoad } from "@/lib/use-load";
 import { niceDate, windhoekTime } from "@/lib/format";
 import { Button, Card, ErrorBox, Field, inputClass, Loading, PageTitle, StatusBadge } from "@/components/admin/ui";
@@ -32,6 +35,10 @@ export default function RoomBookingsPage() {
     from: from || undefined, to: to || undefined, q: q.trim() || undefined, sort, page, pageSize: PAGE_SIZE,
   };
   const list = useLoad(() => getRoomBookings(filters), [JSON.stringify(filters)]);
+  const waiting = useLoad(() => getRoomBookings({ status: ["pending", "expired"], sort: "checkIn", pageSize: 8 }));
+  const rooms = useLoad(getRooms);
+  const [pickedDay, setPickedDay] = useState<string | undefined>();
+  const [calendarKey, setCalendarKey] = useState(0);
   const lastPage = list.data ? Math.max(1, Math.ceil(list.data.total / PAGE_SIZE)) : 1;
 
   // Changing a filter goes back to page 1.
@@ -41,6 +48,14 @@ export default function RoomBookingsPage() {
     <div className="space-y-4">
       <PageTitle>Room bookings</PageTitle>
 
+      {waiting.data && <UnconfirmedRooms items={waiting.data.items} total={waiting.data.total} />}
+      <OffsiteReminder kind="rooms" href="#offsite" />
+
+      <BookingCalendar mode="rooms" onPickDay={setPickedDay} reloadKey={calendarKey} />
+
+      {rooms.data && <OffsiteRoomForm rooms={rooms.data} firstNight={pickedDay} onSaved={() => setCalendarKey((k) => k + 1)} />}
+
+      <h2 className="pt-2 text-xl font-bold text-[#3E160C]">Find a booking</h2>
       <Card>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="Show">
