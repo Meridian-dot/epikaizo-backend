@@ -184,6 +184,19 @@ Same data as above, in the shapes the public website uses (`epikaizo-frontend/sr
 | `GET /public/settings` | Contact details, check-in/out, restaurant hours, food-order times (built from the dashboard settings; three fields are placeholders) |
 | `POST /public/visits` | Body `{ path: "/rooms", newSession?: true }`, 204. Counts a page view per day and path in `site_visits` for the dashboard stats. No IPs or cookies stored. The website sends it through a Server Action |
 
+## Bookings and enquiries from the website (Live from 15 Dec 2026)
+
+All wait for staff to confirm them in the dashboard; nothing is paid online. At most 10 submissions per visitor every 10 minutes across these three POSTs (`429 too_many_requests`). Shapes match `epikaizo-frontend/src/lib/types.ts`.
+
+| Method and path | Body / query | Returns and rules |
+| --- | --- | --- |
+| `POST /public/bookings/rooms` | `{ roomTypeId, setupId, checkIn, checkOut, guests, childrenUnder12?, guestName, email, phone, notes? }` | `201 { reference: "EPK-R-…", status: "pending", roomTypeName, setupName, checkIn, checkOut, nights, guests, childrenUnder12, pricePerNight, totalPrice, expiresAt }`. Holds the room for 48 hours. `guests + childrenUnder12` must fit the setup's `maxGuests` (children count, at the regular price). Check-in today or later, up to a year ahead; 1–30 nights. Availability is re-checked inside a locked transaction, so two guests can't both get the last room: `409 unavailable` names the full night. The setup and price are saved on the booking |
+| `GET /public/rooms/:id/availability?from=&to=` | | Same as `GET /rooms/:id/availability` |
+| `GET /public/restaurant/slots?date=&partySize=` | `partySize` default 2 | `{ date, partySize, slots: [{ time, seatsLeft, available }] }`. A booking holds its seats for `diningMinutes` (Settings). Times already past today are `available: false` |
+| `POST /public/bookings/tables` | `{ date, timeSlot, partySize, guestName, email, phone, notes?, preOrder?: [{ menuItemId, quantity, side? }] }` | `201 { reference: "EPK-T-…", status: "pending", date, timeSlot, partySize, preOrder: null }`. `409 closed` outside opening hours or off the slot grid; `409 unavailable` when the seats are taken (checked under a per-date lock, counting pending and confirmed bookings from every source). A pre-order needs `preOrderNoticeMinutes` notice (`409 too_late`), each dish with sides needs a `side`, and it is written into the booking's notes until food orders are built |
+| `POST /public/event-enquiries` | `{ guestName, organisation?, email?, phone, date?, people?, message }` | `201 { reference: "EPK-E-…", status: "new" }` |
+| `POST /public/orders` | | **Not built yet**: 404. The website then tells guests to call or WhatsApp |
+
 ## Admin endpoints
 
 All need a logged-in session: `POST /auth/login` sets an httpOnly cookie (`epk_session`, 7 days, SameSite=Lax, Secure in production). The dashboard calls the API through its own `/api` rewrite, so the cookie is first-party. Send requests with `credentials: "include"`. Shapes follow `web/types/api.ts` (Docking Spec v1.1). Errors use the shape above; 401 `not_logged_in`, 403 `forbidden`, 409 `conflict` / `not_empty` / `invalid_state`.
@@ -210,17 +223,18 @@ All need a logged-in session: `POST /auth/login` sets an httpOnly cookie (`epk_s
 | `GET /admin/content`; `PUT /admin/content/:key` | Staff | Body `{ title, subtitle, sections: [{ heading, body }] }`; also updates the plain `body` column |
 | `GET /admin/settings` / `PUT /admin/settings` | Staff / Manager | Whole `SiteSettings` object. PUT also updates `restaurant_settings` |
 | `GET, POST /admin/users`; `PATCH, DELETE /admin/users/:id` | Manager | Can't delete yourself or the last manager |
-| `GET /admin/bookings/rooms`, `GET, PATCH /admin/bookings/rooms/:id` | Staff | List with filters; PATCH `{ action: confirm | decline | cancel }`. No guest email yet; `setup` is a placeholder until bookings store a setup |
+| `GET /admin/bookings/rooms`, `GET, PATCH /admin/bookings/rooms/:id` | Staff | List with filters; PATCH `{ action: confirm | decline | cancel }`. Items include `setup`, `pricePerNight`, `totalPrice` and `childrenUnder12` as booked (older bookings: `setup` "Not recorded", price from the room). Confirm re-checks the room is still free (`409 unavailable`), e.g. for an expired request. No guest email yet |
 | `GET /admin/bookings/tables`, `PATCH /admin/bookings/tables/:id` | Staff | Same. Items include `source` (`website`, `phone`, `walk_in`, `offsite`) |
 | `POST /admin/bookings/tables` | Staff | A booking staff took by phone, walk-in or elsewhere: `{ date, timeSlot, partySize, guestName, phone, email?, notes?, source: phone\|walk_in\|offsite }`. Saved as confirmed |
 | `GET, POST /admin/blocked-dates`; `DELETE /admin/blocked-dates/:id` | Staff | Optional `source`: `blocked` (default, out of use) or `offsite` (booked by phone/walk-in/another website). Both are subtracted by `GET /rooms/:id/availability` |
 | `GET /admin/orders` | Staff | Always an empty list for now |
+| `GET /admin/event-enquiries?status=new\|handled`; `PATCH /admin/event-enquiries/:id` | Staff | Paged list, newest first. PATCH `{ status: "new" \| "handled" }` records who handled it |
 
 ### Still to build
 
-- Cloud storage for photos before deploying to a host that wipes its disk.
 - Food orders (table, public `POST`, admin `PATCH /admin/orders/:id`).
-- Guest emails when a booking is decided; login rate limiting.
+- Guest emails when a booking is decided.
+- Login lockout is live: 5 wrong passwords for one username from one connection, then 15 minutes (`429 too_many_attempts`).
 
 ### Original plan (for reference)
 
