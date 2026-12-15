@@ -174,9 +174,16 @@ export const roomBookings = pgTable(
     roomTypeId: integer("room_type_id")
       .notNull()
       .references(() => roomTypes.id),
+    // The setup the guest chose (Single, Twin/Double, ...) and its price when they booked,
+    // so a later price change in the dashboard doesn't change this booking.
+    // Empty on bookings made before 15 Dec 2026.
+    setupId: integer("setup_id").references(() => roomSetups.id),
+    pricePerNight: numeric("price_per_night", { precision: 10, scale: 2, mode: "number" }),
+    totalPrice: numeric("total_price", { precision: 10, scale: 2, mode: "number" }),
     checkIn: date("check_in").notNull(),
     checkOut: date("check_out").notNull(),
-    guests: integer("guests").notNull(),
+    guests: integer("guests").notNull(), // adults and older children
+    childrenUnder12: integer("children_under_12").notNull().default(0),
     guestName: text("guest_name").notNull(),
     email: text("email").notNull(),
     phone: text("phone").notNull(),
@@ -259,6 +266,23 @@ export const siteVisits = pgTable(
 
 // ---------- Editable page text (home, about, contact) ----------
 
+// Enquiries from the website's Meetings & Events page. Staff follow up by phone or email.
+export const eventEnquiries = pgTable("event_enquiries", {
+  id: serial("id").primaryKey(),
+  reference: text("reference").notNull().unique(), // e.g. EPK-E-7K3Q9
+  guestName: text("guest_name").notNull(),
+  organisation: text("organisation").notNull().default(""),
+  email: text("email").notNull().default(""),
+  phone: text("phone").notNull(),
+  eventDate: date("event_date"),
+  people: integer("people"),
+  message: text("message").notNull(),
+  status: text("status").notNull().default("new"), // "new" | "handled"
+  handledBy: integer("handled_by").references(() => adminUsers.id),
+  handledAt: timestamp("handled_at", { withTimezone: true }),
+  ...timestamps,
+});
+
 export const pageContent = pgTable("page_content", {
   key: text("key").primaryKey(), // "home" | "about" | "rooms" | "restaurant" | "events" | "contact"
   title: text("title").notNull(),
@@ -312,4 +336,5 @@ export const menuItemsRelations = relations(menuItems, ({ one, many }) => ({
 
 export const roomBookingsRelations = relations(roomBookings, ({ one }) => ({
   roomType: one(roomTypes, { fields: [roomBookings.roomTypeId], references: [roomTypes.id] }),
+  setup: one(roomSetups, { fields: [roomBookings.setupId], references: [roomSetups.id] }),
 }));
