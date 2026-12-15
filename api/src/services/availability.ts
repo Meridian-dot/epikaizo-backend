@@ -12,7 +12,7 @@
 // The maths lives in computeNights(), which has no database code, so it can be
 // tested on its own. getRoomAvailability() just loads the rows and calls it.
 
-import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, ne } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { blockedDates, roomBookings, roomTypes } from "../db/schema.js";
 import { eachNight } from "../lib/dates.js";
@@ -92,6 +92,9 @@ export async function getRoomAvailability(
   from: string,
   to: string,
   now: Date = new Date(),
+  // Leave one booking out of the count: used when staff confirm a booking, so it
+  // doesn't compete with itself for its own room.
+  excludeBookingId?: number,
 ): Promise<{ roomTypeId: number; totalUnits: number; nights: NightAvailability[] } | null> {
   const [room] = await db
     .select({ id: roomTypes.id, totalUnits: roomTypes.totalUnits })
@@ -112,6 +115,7 @@ export async function getRoomAvailability(
       and(
         eq(roomBookings.roomTypeId, roomTypeId),
         inArray(roomBookings.status, ["pending", "confirmed"]),
+        excludeBookingId === undefined ? undefined : ne(roomBookings.id, excludeBookingId),
         lt(roomBookings.checkIn, to),
         gt(roomBookings.checkOut, from),
       ),
