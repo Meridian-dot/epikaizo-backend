@@ -7,16 +7,21 @@ import helmet from "helmet";
 import { corsOrigins } from "./env.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 import { adminRouter } from "./routes/admin.js";
+import { adminRequestsRouter } from "./routes/admin-requests.js";
 import { authRouter } from "./routes/auth.js";
 import { contentRouter } from "./routes/content.js";
 import { healthRouter } from "./routes/health.js";
 import { menuRouter } from "./routes/menu.js";
 import { publicRouter } from "./routes/public.js";
+import { publicRequestsRouter } from "./routes/public-requests.js";
 import { roomsRouter } from "./routes/rooms.js";
 import { serveUploads } from "./lib/uploads.js";
 
 export function createApp() {
   const app = express();
+  // Render puts one proxy in front of the API; trust it so req.ip is the visitor's
+  // address (used by the booking-form and login limits).
+  app.set("trust proxy", 1);
 
   app.use(helmet());
   app.use(cors({ origin: corsOrigins, credentials: true }));
@@ -29,10 +34,12 @@ export function createApp() {
   app.use("/content", contentRouter);
   app.use("/uploads", ...serveUploads); // uploaded photos
   app.use("/public", publicRouter); // shapes for the public website
+  app.use("/public", publicRequestsRouter); // bookings and enquiries from the website
 
   // Admin login. /admin/login, /admin/logout and /admin/me are aliases of /auth/*.
   app.use("/auth", authRouter);
   app.use("/admin", authRouter);
+  app.use("/admin", adminRequestsRouter); // event enquiries (needs a session)
   app.use("/admin", adminRouter); // everything else under /admin needs a session
 
   app.use(notFound);
