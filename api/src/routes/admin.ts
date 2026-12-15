@@ -33,6 +33,7 @@ import { requireManager, requireStaff } from "../middleware/auth.js";
 import { CONTENT_KEYS, sectionsToBody } from "../lib/content.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "../lib/settings.js";
 import { deleteUploadedFile, uploadPhoto } from "../lib/uploads.js";
+import { getRoomAvailability, minAvailable } from "../services/availability.js";
 
 export const adminRouter = Router();
 adminRouter.use(requireStaff);
@@ -604,28 +605,32 @@ async function decidedByNames(ids: (number | null)[]) {
 
 async function loadRoomBookings(where: SQL | undefined, order: SQL[], limit: number, offset: number) {
   const rows = await db
-    .select({ b: roomBookings, roomName: roomTypes.name, price: roomTypes.pricePerNight })
+    .select({ b: roomBookings, roomName: roomTypes.name, price: roomTypes.pricePerNight, setupName: roomSetups.name })
     .from(roomBookings)
     .innerJoin(roomTypes, eq(roomBookings.roomTypeId, roomTypes.id))
+    .leftJoin(roomSetups, eq(roomBookings.setupId, roomSetups.id))
     .where(where)
     .orderBy(...order)
     .limit(limit)
     .offset(offset);
   const names = await decidedByNames(rows.map((r) => r.b.decidedBy));
-  return rows.map(({ b, roomName, price }) => {
+  return rows.map(({ b, roomName, price, setupName }) => {
     const nights = nightsBetween(b.checkIn, b.checkOut);
+    // Bookings from the website (since 15 Dec 2026) store their setup and price.
+    // Older ones fall back to the room type's current "from" price.
+    const pricePerNight = b.pricePerNight ?? price;
     return {
       id: b.id,
       reference: b.reference,
       roomType: { id: b.roomTypeId, name: roomName },
-      // Bookings don't store a setup yet (Dev B: add room_bookings.setup_id with POST /bookings/rooms).
-      setup: { id: 0, name: "Not recorded" },
+      setup: b.setupId ? { id: b.setupId, name: setupName ?? "" } : { id: 0, name: "Not recorded" },
       checkIn: b.checkIn,
       checkOut: b.checkOut,
       nights,
       guests: b.guests,
-      pricePerNight: price,
-      totalPrice: price * nights,
+      childrenUnder12: b.childrenUnder12,
+      pricePerNight,
+      totalPrice: b.totalPrice ?? pricePerNight * nights,
       guestName: b.guestName,
       email: b.email,
       phone: b.phone,
@@ -676,10 +681,26 @@ adminRouter.patch("/bookings/rooms/:id", async (req, res) => {
   if (!ALLOWED[current.status].includes(action))
     throw new HttpError(409, "invalid_state", "Someone else has already changed this booking. It has been reloaded.");
   const status = ACTION_RESULT[action];
-  await db
-    .update(roomBookings)
-    .set({ status, decidedBy: req.user!.id, decidedAt: new Date(), ...(status === "confirmed" ? { expiresAt: null } : {}) })
-    .where(eq(roomBookings.id, bookingId));
+  await db.transaction(async (tx) => {
+    if (status === "confirmed") {
+      // Re-check the room is still free: an expired request has already given its room
+      // back, and staff may have blocked dates or added off-site bookings since.
+      await tx.select({ id: roomTypes.id }).from(roomTypes).where(eq(roomTypes.id, current.roomTypeId)).for("update");
+      const availability = await getRoomAvailability(tx, current.roomTypeId, current.checkIn, current.checkOut, new Date(), current.id);
+      if (!availability || minAvailable(availability.nights) < 1) {
+        const full = availability?.nights.find((n) => n.available < 1)?.date;
+        throw new HttpError(
+          409,
+          "unavailable",
+          `This room is no longer free${full ? ` on the night of ${full}` : " for these dates"}. The booking stays unconfirmed: decline it or contact the guest.`,
+        );
+      }
+    }
+    await tx
+      .update(roomBookings)
+      .set({ status, decidedBy: req.user!.id, decidedAt: new Date(), ...(status === "confirmed" ? { expiresAt: null } : {}) })
+      .where(eq(roomBookings.id, bookingId));
+  });
   // TODO (Dev B): email the guest with the optional message.
   res.json((await loadRoomBookings(eq(roomBookings.id, bookingId), [], 1, 0))[0]);
 });
