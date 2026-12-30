@@ -5,20 +5,22 @@
 //   GET  /public/restaurant/slots?date=&partySize=   start times with seats left
 //   GET  /public/rooms/:id/availability?from=&to=   same as /rooms/:id/availability
 // Every request waits for staff to confirm it in the dashboard. Nothing is paid online.
-// Not built yet: POST /public/orders (food orders). The website shows "please call or
-// WhatsApp us" when it gets a 404 there.
+//   POST /public/orders                   food order            -> 201 { reference, status: "received", total }
+//   GET  /public/free-rooms?from=&to=     rooms free per type, and how many can take a queen bed
 import { Router } from "express";
-import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { eventEnquiries, menuItems, roomBookings, roomSetups, roomTypes, siteSettings, tableBlocks, tableBookings } from "../db/schema.js";
+import { eventEnquiries, foodOrders, roomBookings, roomSetups, roomTypes, siteSettings, tableBlocks, tableBookings } from "../db/schema.js";
 import { addDays, isIsoDate, nightsBetween, todayInWindhoek } from "../lib/dates.js";
 import { isUniqueViolation, makeReference } from "../lib/references.js";
 import { limitRequests } from "../lib/rate-limit.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema, type SiteSettings } from "../lib/settings.js";
-import { emailNewRequest, roomDetails, tableDetails } from "../lib/booking-emails.js";
+import { emailNewRequest, orderDetails, roomDetails, tableDetails } from "../lib/booking-emails.js";
 import { HttpError } from "../middleware/errors.js";
-import { getRoomAvailability, minAvailable, PENDING_HOLD_HOURS } from "../services/availability.js";
+import { isRoomNumber, ROOM_COUNT } from "../lib/rooms.js";
+import { describeLines, loadAndPrice, OrderLineInput } from "../services/orders.js";
+import { freeRoomsByBed, getRoomAvailability, minAvailable, PENDING_HOLD_HOURS } from "../services/availability.js";
 import { blocksAsSeated, seatsLeftFor, slotsForDay, startTimes, toMinutes, type SeatedBooking } from "../services/tables.js";
 
 export const publicRequestsRouter = Router();
@@ -28,8 +30,9 @@ publicRequestsRouter.use((_req, res, next) => {
   next();
 });
 
-// At most 10 form submissions per visitor every 10 minutes (bookings and enquiries together).
-const formLimit = limitRequests(10, 10 * 60_000);
+// At most 40 form submissions every 10 minutes per address. The website sends its guests' forms from its own
+// server, so many guests can share one address: keep this well above what one evening brings in.
+const formLimit = limitRequests(40, 10 * 60_000);
 
 const MAX_STAY_NIGHTS = 30;
 const BOOK_AHEAD_DAYS = 365;
@@ -65,7 +68,7 @@ function minutesNowInWindhoek(now = new Date()): number {
 }
 
 /** Tries a few references in case of the (very rare) clash with an existing one. */
-async function withFreshReference<T>(prefix: "R" | "T" | "E", save: (reference: string) => Promise<T>): Promise<T> {
+async function withFreshReference<T>(prefix: "R" | "T" | "E" | "F", save: (reference: string) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await save(makeReference(prefix));
@@ -213,6 +216,24 @@ publicRequestsRouter.get("/rooms/:id/availability", async (req, res) => {
   res.json({ roomTypeId: result.roomTypeId, from, to, nights: result.nights });
 });
 
+// Free rooms of every type for a whole stay. A room can be made up in any of its type's setups,
+// so this also says how many of the free rooms can still take a queen bed.
+publicRequestsRouter.get("/free-rooms", async (req, res) => {
+  const { from, to } = AvailabilityQuery.parse(req.query);
+  const types = await db.query.roomTypes.findMany({
+    where: eq(roomTypes.isActive, true),
+    orderBy: [asc(roomTypes.sortOrder)],
+    with: { setups: { where: and(eq(roomSetups.isActive, true), eq(roomSetups.onRequest, false)) } },
+  });
+  const rooms = [];
+  for (const t of types) {
+    const a = await getRoomAvailability(db, t.id, from, to);
+    rooms.push({ roomTypeId: t.id, name: t.name, available: a ? minAvailable(a.nights) : 0, setupNames: t.setups.map((s) => s.name) });
+  }
+  const { total, queen } = freeRoomsByBed(rooms);
+  res.json({ from, to, total, queen, rooms: rooms.map(({ roomTypeId, name, available }) => ({ roomTypeId, name, available })) });
+});
+
 // ---------- Table bookings ----------
 
 /** What takes seats on a date: pending and confirmed bookings from any source, and seats staff blocked. */
@@ -248,12 +269,6 @@ publicRequestsRouter.get("/restaurant/slots", async (req, res) => {
   res.json({ date, partySize, slots });
 });
 
-const OrderLine = z.object({
-  menuItemId: z.number().int().positive(),
-  quantity: z.number().int().min(1).max(50),
-  side: z.string().trim().max(60).optional(),
-});
-
 const TableBookingBody = z.object({
   date: isoDate,
   timeSlot: time,
@@ -262,28 +277,8 @@ const TableBookingBody = z.object({
   email,
   phone,
   notes: notes(2000),
-  preOrder: z.array(OrderLine).max(50).optional().default([]),
+  preOrder: z.array(OrderLineInput).max(50).optional().default([]),
 });
-
-/** Turns a pre-order into a line for the booking notes, so the kitchen sees it until food orders are built. */
-async function describePreOrder(lines: z.infer<typeof OrderLine>[]): Promise<string> {
-  if (!lines.length) return "";
-  const items = await db
-    .select({ id: menuItems.id, name: menuItems.name, price: menuItems.price, isAvailable: menuItems.isAvailable, sideOptions: menuItems.sideOptions })
-    .from(menuItems)
-    .where(inArray(menuItems.id, [...new Set(lines.map((l) => l.menuItemId))]));
-  const byId = new Map(items.map((i) => [i.id, i]));
-  const parts: string[] = [];
-  for (const line of lines) {
-    const item = byId.get(line.menuItemId);
-    if (!item) throw new HttpError(400, "invalid_input", "A dish in your pre-order is no longer on the menu. Please remove it.");
-    if (!item.isAvailable) throw new HttpError(409, "unavailable", `Sorry, ${item.name} isn't available at the moment. Please remove it from your pre-order.`);
-    if (item.sideOptions.length && (!line.side || !item.sideOptions.includes(line.side)))
-      throw new HttpError(400, "invalid_input", `Please choose a side for ${item.name}.`);
-    parts.push(`${line.quantity} × ${item.name}${line.side ? ` (${line.side})` : ""}`);
-  }
-  return `Pre-order (pay at the table): ${parts.join("; ")}`;
-}
 
 publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
   const body = TableBookingBody.parse(req.body);
@@ -302,7 +297,7 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
       partySize: [`At most ${rules.maxCoversPerSlot} online.`],
     });
 
-  let preOrderNote = "";
+  let preOrder: Awaited<ReturnType<typeof loadAndPrice>> | null = null;
   if (body.preOrder.length) {
     const minutesAhead = nightsBetween(todayInWindhoek(), body.date) * 1440 + toMinutes(body.timeSlot) - minutesNowInWindhoek();
     if (minutesAhead < rules.preOrderNoticeMinutes) {
@@ -312,10 +307,10 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
         `Pre-orders need at least ${Math.round(rules.preOrderNoticeMinutes / 60)} hours' notice. Please book the table without the pre-order and order when you arrive.`,
       );
     }
-    preOrderNote = await describePreOrder(body.preOrder);
+    preOrder = await loadAndPrice(body.preOrder);
   }
 
-  const saved = await db.transaction(async (tx) => {
+  const { saved, order } = await db.transaction(async (tx) => {
     // One booking at a time per date, so two parties can't both take the last seats.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`epk-tables-${body.date}`}))`);
     const left = seatsLeftFor(body.timeSlot, await seatedOn(tx, body.date, rules.maxCoversPerSlot), rules);
@@ -328,7 +323,7 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
           : `Sorry, ${body.timeSlot} is fully booked. Please choose another time.`,
       );
     }
-    return withFreshReference("T", async (reference) => {
+    const saved = await withFreshReference("T", async (reference) => {
       const [row] = await tx
         .insert(tableBookings)
         .values({
@@ -339,13 +334,34 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
           guestName: body.guestName,
           email: body.email,
           phone: body.phone,
-          notes: [body.notes, preOrderNote].filter(Boolean).join("\n\n"),
+          notes: body.notes,
           status: "pending",
           source: "website",
         })
         .returning();
       return row;
     });
+    if (!preOrder) return { saved, order: null };
+    const order = await withFreshReference("F", async (reference) => {
+      const [row] = await tx
+        .insert(foodOrders)
+        .values({
+          reference,
+          type: "table",
+          tableBookingId: saved.id,
+          items: preOrder.items,
+          subtotal: preOrder.subtotal,
+          total: preOrder.subtotal,
+          paymentMethod: "cash",
+          guestName: saved.guestName,
+          phone: saved.phone,
+          email: saved.email,
+          estimatedReadyAt: new Date(`${saved.date}T${body.timeSlot}:00+02:00`), // Windhoek is UTC+2 all year
+        })
+        .returning();
+      return row;
+    });
+    return { saved, order };
   });
 
   void emailNewRequest({
@@ -356,7 +372,7 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
     phone: saved.phone,
     notes: saved.notes,
     path: `/admin/bookings/tables/${saved.id}`,
-    details: tableDetails(saved),
+    details: [...tableDetails(saved), ...(order ? [["Food ordered ahead", describeLines(order.items)] as [string, string]] : [])],
   });
 
   res.status(201).json({
@@ -365,8 +381,70 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
     date: saved.date,
     timeSlot: saved.timeSlot.slice(0, 5),
     partySize: saved.partySize,
-    preOrder: null, // pre-orders are added to the booking's notes until food orders are built
+    preOrder: order ? { reference: order.reference, total: order.total } : null,
   });
+});
+
+// ---------- Food orders ----------
+
+const FoodOrderBody = z
+  .object({
+    fulfilment: z.enum(["room-service", "collection"]),
+    roomNumber: z.union([z.string().trim().max(10), z.null()]).optional().default(null),
+    items: z.array(OrderLineInput).min(1, "Please add something to your order.").max(50),
+    paymentMethod: z.enum(["cash", "card"]).optional().default("cash"),
+    guestName: name,
+    phone,
+    email: optionalEmail,
+    notes: notes(1000),
+  })
+  .refine((b) => b.fulfilment === "collection" || isRoomNumber(b.roomNumber ?? ""), {
+    message: `Please give your room number, 1 to ${ROOM_COUNT}.`,
+    path: ["roomNumber"],
+  });
+
+publicRequestsRouter.post("/orders", formLimit, async (req, res) => {
+  const body = FoodOrderBody.parse(req.body);
+  const { ordering } = await loadSettings();
+  const toRoom = body.fulfilment === "room-service";
+  const hours = toRoom ? ordering.roomService : ordering.collection;
+  const now = minutesNowInWindhoek();
+  if (now < toMinutes(hours.from) || now >= toMinutes(hours.to))
+    throw new HttpError(409, "closed", `The kitchen takes these orders from ${hours.from} to ${hours.to}. Please order then, or call us.`);
+
+  const { items, subtotal } = await loadAndPrice(body.items);
+  const deliveryFee = toRoom ? ordering.roomService.deliveryFee : 0;
+  const order = await withFreshReference("F", async (reference) => {
+    const [row] = await db
+      .insert(foodOrders)
+      .values({
+        reference,
+        type: toRoom ? "room_service" : "collection",
+        roomNumber: toRoom ? String(Number(body.roomNumber)) : null,
+        items,
+        subtotal,
+        deliveryFee,
+        total: Math.round((subtotal + deliveryFee) * 100) / 100,
+        paymentMethod: body.paymentMethod,
+        guestName: body.guestName,
+        phone: body.phone,
+        email: body.email,
+        notes: body.notes,
+      })
+      .returning();
+    return row;
+  });
+  void emailNewRequest({
+    type: "order",
+    reference: order.reference,
+    guestName: order.guestName,
+    email: order.email,
+    phone: order.phone,
+    notes: order.notes,
+    path: "/admin/orders",
+    details: orderDetails(order),
+  });
+  res.status(201).json({ reference: order.reference, status: order.status, subtotal, deliveryFee, total: order.total, prepMinutes: ordering.prepMinutes });
 });
 
 // ---------- Meetings & events enquiries ----------
@@ -408,7 +486,7 @@ publicRequestsRouter.post("/event-enquiries", formLimit, async (req, res) => {
     email: saved.email,
     phone: saved.phone,
     notes: saved.message,
-    path: "/admin",
+    path: "/admin/enquiries",
     details: [
       ["Organisation", saved.organisation || "Not given"],
       ["Date", saved.eventDate ?? "Not decided"],

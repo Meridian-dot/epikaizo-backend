@@ -5,8 +5,7 @@
 // Built: summary, brief, stats, calendar, rooms + setups + amenities, photo upload + photos, menu, page content,
 //        settings, users, room/table bookings (list + confirm/decline/cancel), blocked dates.
 //        Notifications, period lists, blocked seats and diagnostics are in admin-extras.ts.
-// Not built yet: food orders (no table yet;
-//        GET /admin/orders returns an empty list).
+//        Food orders are in admin-orders.ts.
 import { Router } from "express";
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lt, lte, max, min, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -16,6 +15,7 @@ import {
   adminUsers,
   amenities,
   blockedDates,
+  foodOrders,
   menuCategories,
   menuItems,
   pageContent,
@@ -37,6 +37,7 @@ import { emailsOn } from "../lib/email.js";
 import { guessMenuKind } from "../lib/menu.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "../lib/settings.js";
 import { loadTableBlocks } from "../services/table-blocks.js";
+import { loadOrders, OPEN_ORDERS } from "./admin-orders.js";
 import { deleteUploadedFile, uploadPhoto } from "../lib/uploads.js";
 import { getRoomAvailability, minAvailable } from "../services/availability.js";
 
@@ -72,8 +73,8 @@ adminRouter.get("/summary", async (_req, res) => {
     arrivalsToday: await n(roomBookings, and(eq(roomBookings.status, "confirmed"), eq(roomBookings.checkIn, today))),
     departuresToday: await n(roomBookings, and(eq(roomBookings.status, "confirmed"), eq(roomBookings.checkOut, today))),
     tableBookingsToday: await n(tableBookings, and(eq(tableBookings.status, "confirmed"), eq(tableBookings.date, today))),
-    newOrders: 0, // food orders are not built yet
-    ordersInProgress: 0,
+    newOrders: await db.$count(foodOrders, eq(foodOrders.status, "received")),
+    ordersInProgress: await db.$count(foodOrders, inArray(foodOrders.status, ["accepted", "out_for_delivery", "ready"])),
     emailsOn: emailsOn(), // so the dashboard only promises an email when one will be sent
   });
 });
@@ -729,6 +730,16 @@ export async function loadTableBookings(where: SQL | undefined, limit: number, o
     .limit(limit)
     .offset(offset);
   const names = await decidedByNames(rows.map((r) => r.decidedBy));
+  const preOrders = rows.length
+    ? new Map(
+        (
+          await db
+            .select({ bookingId: foodOrders.tableBookingId, reference: foodOrders.reference })
+            .from(foodOrders)
+            .where(inArray(foodOrders.tableBookingId, rows.map((r) => r.id)))
+        ).map((o) => [o.bookingId, o.reference]),
+      )
+    : new Map<number | null, string>();
   return rows.map((b) => ({
     id: b.id,
     reference: b.reference,
@@ -741,7 +752,7 @@ export async function loadTableBookings(where: SQL | undefined, limit: number, o
     notes: b.notes,
     status: b.status,
     source: b.source,
-    preOrderReference: null, // pre-orders are not built yet
+    preOrderReference: preOrders.get(b.id) ?? null,
     decidedAt: b.decidedAt,
     decidedBy: b.decidedBy ? { id: b.decidedBy, name: names.get(b.decidedBy) ?? "" } : null,
     createdAt: b.createdAt,
@@ -780,10 +791,18 @@ adminRouter.patch("/bookings/tables/:id", async (req, res) => {
   if (!current) throw notFound("That booking");
   if (!ALLOWED[current.status].includes(action))
     throw new HttpError(409, "invalid_state", "Someone else has already changed this booking. It has been reloaded.");
-  await db
-    .update(tableBookings)
-    .set({ status: ACTION_RESULT[action], decidedBy: req.user!.id, decidedAt: new Date() })
-    .where(eq(tableBookings.id, bookingId));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(tableBookings)
+      .set({ status: ACTION_RESULT[action], decidedBy: req.user!.id, decidedAt: new Date() })
+      .where(eq(tableBookings.id, bookingId));
+    // No table means no meal: declining or cancelling also cancels the food ordered with it.
+    if (action !== "confirm")
+      await tx
+        .update(foodOrders)
+        .set({ status: "cancelled", decidedBy: req.user!.id })
+        .where(and(eq(foodOrders.tableBookingId, bookingId), inArray(foodOrders.status, [...OPEN_ORDERS])));
+  });
   const [b] = await loadTableBookings(eq(tableBookings.id, bookingId), 1, 0);
   void emailDecision({
     type: "table", reference: b.reference, guestName: b.guestName, email: b.email, status: ACTION_RESULT[action], message,
@@ -852,14 +871,6 @@ adminRouter.post("/blocked-dates", async (req, res) => {
 adminRouter.delete("/blocked-dates/:id", async (req, res) => {
   await db.delete(blockedDates).where(eq(blockedDates.id, id(req.params)));
   res.status(204).end();
-});
-
-// ---------------------------------------------------------------------------
-// Food orders: not built yet (no orders table). An empty list keeps the dashboard page working.
-// ---------------------------------------------------------------------------
-adminRouter.get("/orders", (req, res) => {
-  const f = Paging.parse(req.query);
-  res.json({ items: [], total: 0, page: f.page, pageSize: f.pageSize });
 });
 
 // ---------------------------------------------------------------------------
@@ -961,7 +972,7 @@ adminRouter.get("/brief", async (_req, res) => {
     offsiteTonight: offsiteTonight.filter((b) => b.source === "offsite"),
     tablesToday,
     coversToday: tablesToday.filter((b) => b.status === "confirmed").reduce((n, b) => n + b.partySize, 0),
-    mealsDue: [], // food orders are not built yet (no orders table)
+    mealsDue: await loadOrders(inArray(foodOrders.status, [...OPEN_ORDERS]), 50),
     unconfirmed: { rooms: unconfirmedRooms, tables: unconfirmedTables, roomCount: unconfirmedRoomCount, tableCount: unconfirmedTableCount },
   });
 });

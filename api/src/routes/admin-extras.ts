@@ -7,7 +7,7 @@ import { Router } from "express";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { blockedDates, emailLog, eventEnquiries, photos, roomBookings, roomTypes, siteSettings, tableBlocks, tableBookings } from "../db/schema.js";
+import { blockedDates, emailLog, eventEnquiries, foodOrders, photos, roomBookings, roomTypes, siteSettings, tableBlocks, tableBookings } from "../db/schema.js";
 import { env } from "../env.js";
 import { staffRecipients } from "../lib/booking-emails.js";
 import { isIsoDate, nightsBetween } from "../lib/dates.js";
@@ -27,7 +27,7 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM, e.g. 19:0
 const NEWEST = 20;
 
 adminExtrasRouter.get("/notifications", requireStaff, async (_req, res) => {
-  const [rooms, tables, events, emails] = await Promise.all([
+  const [rooms, tables, events, emails, orders] = await Promise.all([
     db
       .select({ id: roomBookings.id, reference: roomBookings.reference, name: roomBookings.guestName, day: roomBookings.checkIn, status: roomBookings.status, createdAt: roomBookings.createdAt, room: roomTypes.name })
       .from(roomBookings)
@@ -42,11 +42,13 @@ adminExtrasRouter.get("/notifications", requireStaff, async (_req, res) => {
       .limit(NEWEST),
     db.select().from(eventEnquiries).orderBy(desc(eventEnquiries.createdAt)).limit(NEWEST),
     db.select().from(emailLog).orderBy(desc(emailLog.createdAt), desc(emailLog.id)).limit(NEWEST),
+    db.select().from(foodOrders).where(sql`${foodOrders.type} <> 'table'`).orderBy(desc(foodOrders.createdAt)).limit(NEWEST),
   ]);
   const items = [
     ...rooms.map((r) => ({ type: "room" as const, id: r.id, reference: r.reference, guestName: r.name, date: r.day as string | null, detail: r.room, status: r.status as string, createdAt: r.createdAt })),
     ...tables.map((t) => ({ type: "table" as const, id: t.id, reference: t.reference, guestName: t.name, date: t.day as string | null, detail: `${t.time.slice(0, 5)}, ${t.people} people`, status: t.status as string, createdAt: t.createdAt })),
     ...events.map((e) => ({ type: "event" as const, id: e.id, reference: e.reference, guestName: e.guestName, date: e.eventDate, detail: `${e.phone}${e.people ? `, ${e.people} people` : ""}`, status: e.status, createdAt: e.createdAt })),
+    ...orders.map((o) => ({ type: "order" as const, id: o.id, reference: o.reference, guestName: o.guestName, date: null, detail: `${o.type === "room_service" ? `Room ${o.roomNumber}` : "Collection"}, N$ ${o.total.toFixed(2)}`, status: o.status as string, createdAt: o.createdAt })),
   ]
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .slice(0, NEWEST);
