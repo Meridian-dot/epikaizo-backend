@@ -4,7 +4,7 @@
 // page scripts and a copy of the database can't be used to log in.
 import { createHash, randomBytes } from "node:crypto";
 import type { CookieOptions, RequestHandler, Response } from "express";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { adminSessions, adminUsers } from "../db/schema.js";
 import { env } from "../env.js";
@@ -54,6 +54,13 @@ export async function startSession(res: Response, userId: number) {
 export async function endSession(token: string | undefined, res: Response) {
   if (token) await db.delete(adminSessions).where(eq(adminSessions.tokenHash, hashToken(token)));
   res.clearCookie(SESSION_COOKIE, cookieOptions());
+}
+
+/** Logs a person out everywhere, except on the device making this request. Used when a password changes. */
+export async function endOtherSessions(userId: number, keepToken: string | undefined) {
+  await db
+    .delete(adminSessions)
+    .where(and(eq(adminSessions.userId, userId), keepToken ? ne(adminSessions.tokenHash, hashToken(keepToken)) : undefined));
 }
 
 // Finds the logged-in user from the cookie, or null.
