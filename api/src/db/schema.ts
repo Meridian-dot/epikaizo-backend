@@ -266,6 +266,39 @@ export const tableBlocks = pgTable("table_blocks", {
   createdAt: timestamps.createdAt,
 });
 
+// ---------- Food orders ----------
+// Room service, collection, and dishes ordered ahead with a table booking.
+export type StoredOrderLine = { menuItemId: number; name: string; quantity: number; side: string | null; notes: string; unitPrice: number; lineTotal: number };
+
+export const foodOrders = pgTable(
+  "food_orders",
+  {
+    id: serial("id").primaryKey(),
+    reference: text("reference").notNull().unique(), // e.g. EPK-F-7K3Q9
+    type: text("type").$type<"room_service" | "collection" | "table">().notNull(),
+    status: text("status")
+      .$type<"received" | "accepted" | "out_for_delivery" | "ready" | "completed" | "declined" | "cancelled">()
+      .notNull()
+      .default("received"),
+    roomNumber: text("room_number"), // room service only
+    tableBookingId: integer("table_booking_id").references(() => tableBookings.id, { onDelete: "cascade" }),
+    // Names and prices are copied from the menu when the order is placed, so later menu edits don't change it.
+    items: jsonb("items").$type<StoredOrderLine[]>().notNull(),
+    subtotal: numeric("subtotal", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    deliveryFee: numeric("delivery_fee", { precision: 10, scale: 2, mode: "number" }).notNull().default(0),
+    total: numeric("total", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    paymentMethod: text("payment_method").$type<"cash" | "card">().notNull(),
+    guestName: text("guest_name").notNull(),
+    phone: text("phone").notNull(),
+    email: text("email").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    estimatedReadyAt: timestamp("estimated_ready_at", { withTimezone: true }),
+    decidedBy: integer("decided_by").references(() => adminUsers.id),
+    ...timestamps,
+  },
+  (t) => [index("food_orders_status_idx").on(t.status, t.createdAt)],
+);
+
 // ---------- Booking emails ----------
 // One row per email the API tried to send, shown on the dashboard. The text itself is not stored.
 export const emailLog = pgTable(
