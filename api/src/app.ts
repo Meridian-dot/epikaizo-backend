@@ -8,6 +8,7 @@ import { corsOrigins } from "./env.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 import { adminRouter } from "./routes/admin.js";
 import { adminExtrasRouter } from "./routes/admin-extras.js";
+import { adminOrdersRouter } from "./routes/admin-orders.js";
 import { adminRequestsRouter } from "./routes/admin-requests.js";
 import { authRouter } from "./routes/auth.js";
 import { contentRouter } from "./routes/content.js";
@@ -41,6 +42,7 @@ export function createApp() {
   app.use("/auth", authRouter);
   app.use("/admin", authRouter);
   app.use("/admin", adminRequestsRouter); // event enquiries (needs a session)
+  app.use("/admin", adminOrdersRouter); // food orders
   app.use("/admin", adminExtrasRouter); // notifications, period lists, blocked seats, diagnostics
   app.use("/admin", adminRouter); // everything else under /admin needs a session
 
