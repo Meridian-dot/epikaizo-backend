@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import {
   type BlockForAvailability,
   type BookingForAvailability,
-  computeNights,
+  computeNights, freeRoomsByBed,
   holdsRoom,
   minAvailable,
 } from "./availability.js";
@@ -143,5 +143,23 @@ describe("minAvailable", () => {
       ]),
       0,
     );
+  });
+});
+
+describe("beds left when rooms can be made up in any setup", () => {
+  const night = (totalUnits: number, booked: number) =>
+    minAvailable(
+      computeNights({
+        totalUnits, from: "2027-02-01", to: "2027-02-02", blocks: [], now: new Date("2027-01-01T00:00:00Z"),
+        bookings: Array.from({ length: booked }, () => ({ checkIn: "2027-02-01", checkOut: "2027-02-02", status: "confirmed" as const, expiresAt: null })),
+      }),
+    );
+  it("leaves 5 queen rooms after 7 standard twins: 3 standard and 2 family (the client's example)", () => {
+    const left = freeRoomsByBed([
+      { available: night(10, 7), setupNames: ["Double, queen bed", "Twin, two 3/4 beds"] },
+      { available: night(2, 0), setupNames: ["Family, queen bed and single", "Twin, two beds"] },
+      { available: night(4, 0), setupNames: ["Single, 3/4 bed"] },
+    ]);
+    assert.deepEqual(left, { total: 9, queen: 5 });
   });
 });
