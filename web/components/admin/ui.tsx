@@ -10,8 +10,9 @@ export const inputClass =
 type ButtonProps = {
   children: ReactNode; onClick?: () => void; type?: "button" | "submit";
   variant?: "primary" | "secondary" | "danger"; busy?: boolean; disabled?: boolean;
+  label?: string; // for buttons that only show a symbol
 };
-export function Button({ children, onClick, type = "button", variant = "primary", busy, disabled }: ButtonProps) {
+export function Button({ children, onClick, type = "button", variant = "primary", busy, disabled, label }: ButtonProps) {
   const colours = {
     primary: "bg-[#3E160C] text-white hover:bg-[#5a2214]",
     secondary: "bg-white text-stone-800 border border-stone-300 hover:bg-stone-50",
@@ -22,6 +23,7 @@ export function Button({ children, onClick, type = "button", variant = "primary"
       type={type}
       onClick={onClick}
       disabled={busy || disabled}
+      aria-label={label}
       className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${colours}`}
     >
       {busy && <Spinner />}
@@ -71,7 +73,7 @@ export function Loading() {
 export function PageTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-bold text-[#3E160C]">{children}</h1>
+      <h1 className="font-display text-3xl text-[#3E160C]">{children}</h1>
       {action}
     </div>
   );

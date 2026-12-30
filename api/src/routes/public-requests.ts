@@ -8,17 +8,18 @@
 // Not built yet: POST /public/orders (food orders). The website shows "please call or
 // WhatsApp us" when it gets a 404 there.
 import { Router } from "express";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { eventEnquiries, menuItems, roomBookings, roomSetups, roomTypes, siteSettings, tableBookings } from "../db/schema.js";
+import { eventEnquiries, menuItems, roomBookings, roomSetups, roomTypes, siteSettings, tableBlocks, tableBookings } from "../db/schema.js";
 import { addDays, isIsoDate, nightsBetween, todayInWindhoek } from "../lib/dates.js";
 import { isUniqueViolation, makeReference } from "../lib/references.js";
 import { limitRequests } from "../lib/rate-limit.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema, type SiteSettings } from "../lib/settings.js";
+import { emailNewRequest, roomDetails, tableDetails } from "../lib/booking-emails.js";
 import { HttpError } from "../middleware/errors.js";
 import { getRoomAvailability, minAvailable, PENDING_HOLD_HOURS } from "../services/availability.js";
-import { seatsLeftFor, slotsForDay, startTimes, toMinutes } from "../services/tables.js";
+import { blocksAsSeated, seatsLeftFor, slotsForDay, startTimes, toMinutes, type SeatedBooking } from "../services/tables.js";
 
 export const publicRequestsRouter = Router();
 
@@ -170,8 +171,17 @@ publicRequestsRouter.post("/bookings/rooms", formLimit, async (req, res) => {
     });
   });
 
-  // TODO (Dev B): email the guest and the guesthouse. Until then staff see new
-  // requests on the dashboard home ("unconfirmed requests").
+  // Sent in the background: a slow or failed email never holds up or loses a booking.
+  void emailNewRequest({
+    type: "room",
+    reference: booking.saved.reference,
+    guestName: booking.saved.guestName,
+    email: booking.saved.email,
+    phone: booking.saved.phone,
+    notes: booking.saved.notes,
+    path: `/admin/bookings/rooms/${booking.saved.id}`,
+    details: roomDetails({ ...booking.saved, roomName: booking.roomName, setupName: booking.setupName }),
+  });
   res.status(201).json({
     reference: booking.saved.reference,
     status: "pending",
@@ -205,12 +215,17 @@ publicRequestsRouter.get("/rooms/:id/availability", async (req, res) => {
 
 // ---------- Table bookings ----------
 
-/** Bookings that take seats on a date: pending and confirmed, from any source. */
-function seatedOn(dbOrTx: Pick<typeof db, "select">, day: string) {
-  return dbOrTx
+/** What takes seats on a date: pending and confirmed bookings from any source, and seats staff blocked. */
+async function seatedOn(dbOrTx: Pick<typeof db, "select">, day: string, allSeats: number): Promise<SeatedBooking[]> {
+  const blocks = await dbOrTx
+    .select({ startTime: tableBlocks.startTime, endTime: tableBlocks.endTime, seats: tableBlocks.seats })
+    .from(tableBlocks)
+    .where(and(lte(tableBlocks.startDate, day), gt(tableBlocks.endDate, day)));
+  const bookings = await dbOrTx
     .select({ timeSlot: tableBookings.timeSlot, partySize: tableBookings.partySize })
     .from(tableBookings)
     .where(and(eq(tableBookings.date, day), inArray(tableBookings.status, ["pending", "confirmed"])));
+  return [...bookings, ...blocksAsSeated(blocks, allSeats)];
 }
 
 /** Start times still open for booking today: only later than now. */
@@ -227,7 +242,7 @@ publicRequestsRouter.get("/restaurant/slots", async (req, res) => {
   const { date, partySize } = SlotsQuery.parse(req.query);
   if (date < todayInWindhoek()) throw new HttpError(400, "invalid_input", "That date has passed.", { date: ["Choose today or later."] });
   const rules = (await loadSettings()).restaurant;
-  const slots = slotsForDay(await seatedOn(db, date), rules, partySize).map((s) =>
+  const slots = slotsForDay(await seatedOn(db, date, rules.maxCoversPerSlot), rules, partySize).map((s) =>
     isPastTime(date, s.time) ? { ...s, available: false } : s,
   );
   res.json({ date, partySize, slots });
@@ -303,7 +318,7 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
   const saved = await db.transaction(async (tx) => {
     // One booking at a time per date, so two parties can't both take the last seats.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`epk-tables-${body.date}`}))`);
-    const left = seatsLeftFor(body.timeSlot, await seatedOn(tx, body.date), rules);
+    const left = seatsLeftFor(body.timeSlot, await seatedOn(tx, body.date, rules.maxCoversPerSlot), rules);
     if (left < body.partySize) {
       throw new HttpError(
         409,
@@ -331,6 +346,17 @@ publicRequestsRouter.post("/bookings/tables", formLimit, async (req, res) => {
         .returning();
       return row;
     });
+  });
+
+  void emailNewRequest({
+    type: "table",
+    reference: saved.reference,
+    guestName: saved.guestName,
+    email: saved.email,
+    phone: saved.phone,
+    notes: saved.notes,
+    path: `/admin/bookings/tables/${saved.id}`,
+    details: tableDetails(saved),
   });
 
   res.status(201).json({
@@ -374,6 +400,20 @@ publicRequestsRouter.post("/event-enquiries", formLimit, async (req, res) => {
       })
       .returning();
     return row;
+  });
+  void emailNewRequest({
+    type: "event",
+    reference: saved.reference,
+    guestName: saved.guestName,
+    email: saved.email,
+    phone: saved.phone,
+    notes: saved.message,
+    path: "/admin",
+    details: [
+      ["Organisation", saved.organisation || "Not given"],
+      ["Date", saved.eventDate ?? "Not decided"],
+      ["People", saved.people ? String(saved.people) : "Not given"],
+    ],
   });
   res.status(201).json({ reference: saved.reference, status: "new" });
 });

@@ -4,6 +4,7 @@
 //
 // Built: summary, brief, stats, calendar, rooms + setups + amenities, photo upload + photos, menu, page content,
 //        settings, users, room/table bookings (list + confirm/decline/cancel), blocked dates.
+//        Notifications, period lists, blocked seats and diagnostics are in admin-extras.ts.
 // Not built yet: food orders (no table yet;
 //        GET /admin/orders returns an empty list).
 import { Router } from "express";
@@ -31,7 +32,11 @@ import {
 import { HttpError } from "../middleware/errors.js";
 import { requireManager, requireStaff } from "../middleware/auth.js";
 import { CONTENT_KEYS, sectionsToBody } from "../lib/content.js";
+import { emailDecision, roomDetails, tableDetails } from "../lib/booking-emails.js";
+import { emailsOn } from "../lib/email.js";
+import { guessMenuKind } from "../lib/menu.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "../lib/settings.js";
+import { loadTableBlocks } from "../services/table-blocks.js";
 import { deleteUploadedFile, uploadPhoto } from "../lib/uploads.js";
 import { getRoomAvailability, minAvailable } from "../services/availability.js";
 
@@ -69,6 +74,7 @@ adminRouter.get("/summary", async (_req, res) => {
     tableBookingsToday: await n(tableBookings, and(eq(tableBookings.status, "confirmed"), eq(tableBookings.date, today))),
     newOrders: 0, // food orders are not built yet
     ordersInProgress: 0,
+    emailsOn: emailsOn(), // so the dashboard only promises an email when one will be sent
   });
 });
 
@@ -335,7 +341,11 @@ adminRouter.delete("/photos/:id", async (req, res) => {
 // ---------------------------------------------------------------------------
 // Menu
 // ---------------------------------------------------------------------------
-const DIETARY = ["vegetarian", "vegan", "halal", "gluten-free", "contains-nuts", "spicy"] as const;
+const DIETARY = ["vegetarian", "vegan", "halal", "gluten-free", "contains-nuts", "spicy",
+  // Labels for drinks
+  "contains-alcohol", "alcohol-free", "contains-caffeine", "caffeine-free", "sugar-free", "dairy-free"] as const;
+
+const MenuKind = z.enum(["food", "drinks"]);
 
 adminRouter.get("/menu/categories", async (_req, res) => {
   const rows = await db
@@ -343,6 +353,7 @@ adminRouter.get("/menu/categories", async (_req, res) => {
       id: menuCategories.id,
       name: menuCategories.name,
       sortOrder: menuCategories.sortOrder,
+      kind: menuCategories.kind,
       itemCount: sql<number>`count(${menuItems.id})::int`,
     })
     .from(menuCategories)
@@ -353,14 +364,14 @@ adminRouter.get("/menu/categories", async (_req, res) => {
 });
 
 adminRouter.post("/menu/categories", async (req, res) => {
-  const { name } = z.object({ name: Name }).parse(req.body);
+  const { name, kind } = z.object({ name: Name, kind: MenuKind.optional() }).parse(req.body);
   const [{ n }] = await db.select({ n: count() }).from(menuCategories);
-  const [c] = await db.insert(menuCategories).values({ name, sortOrder: n + 1 }).returning();
+  const [c] = await db.insert(menuCategories).values({ name, sortOrder: n + 1, kind: kind ?? guessMenuKind(name) }).returning();
   res.status(201).json({ ...c, itemCount: 0 });
 });
 
 adminRouter.patch("/menu/categories/:id", async (req, res) => {
-  const changes = z.object({ name: Name, sortOrder: z.number().int() }).partial().parse(req.body);
+  const changes = z.object({ name: Name, sortOrder: z.number().int(), kind: MenuKind }).partial().parse(req.body);
   const catId = id(req.params);
   const [c] = await db.update(menuCategories).set(changes).where(eq(menuCategories.id, catId)).returning();
   if (!c) throw notFound("That category");
@@ -603,7 +614,7 @@ async function decidedByNames(ids: (number | null)[]) {
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
-async function loadRoomBookings(where: SQL | undefined, order: SQL[], limit: number, offset: number) {
+export async function loadRoomBookings(where: SQL | undefined, order: SQL[], limit: number, offset: number) {
   const rows = await db
     .select({ b: roomBookings, roomName: roomTypes.name, price: roomTypes.pricePerNight, setupName: roomSetups.name })
     .from(roomBookings)
@@ -675,7 +686,7 @@ adminRouter.get("/bookings/rooms/:id", async (req, res) => {
 
 adminRouter.patch("/bookings/rooms/:id", async (req, res) => {
   const bookingId = id(req.params);
-  const { action } = DecideBody.parse(req.body);
+  const { action, message } = DecideBody.parse(req.body);
   const current = await db.query.roomBookings.findFirst({ where: eq(roomBookings.id, bookingId) });
   if (!current) throw notFound("That booking");
   if (!ALLOWED[current.status].includes(action))
@@ -701,11 +712,15 @@ adminRouter.patch("/bookings/rooms/:id", async (req, res) => {
       .set({ status, decidedBy: req.user!.id, decidedAt: new Date(), ...(status === "confirmed" ? { expiresAt: null } : {}) })
       .where(eq(roomBookings.id, bookingId));
   });
-  // TODO (Dev B): email the guest with the optional message.
-  res.json((await loadRoomBookings(eq(roomBookings.id, bookingId), [], 1, 0))[0]);
+  const [b] = await loadRoomBookings(eq(roomBookings.id, bookingId), [], 1, 0);
+  void emailDecision({
+    type: "room", reference: b.reference, guestName: b.guestName, email: b.email, status, message,
+    details: roomDetails({ ...b, roomName: b.roomType.name, setupName: b.setup.name }),
+  });
+  res.json(b);
 });
 
-async function loadTableBookings(where: SQL | undefined, limit: number, offset: number) {
+export async function loadTableBookings(where: SQL | undefined, limit: number, offset: number) {
   const rows = await db
     .select()
     .from(tableBookings)
@@ -752,9 +767,15 @@ adminRouter.get("/bookings/tables", async (req, res) => {
   res.json({ items, total: n, page: f.page, pageSize: f.pageSize });
 });
 
+adminRouter.get("/bookings/tables/:id", async (req, res) => {
+  const [b] = await loadTableBookings(eq(tableBookings.id, id(req.params)), 1, 0);
+  if (!b) throw notFound("That booking");
+  res.json(b);
+});
+
 adminRouter.patch("/bookings/tables/:id", async (req, res) => {
   const bookingId = id(req.params);
-  const { action } = DecideBody.parse(req.body);
+  const { action, message } = DecideBody.parse(req.body);
   const current = await db.query.tableBookings.findFirst({ where: eq(tableBookings.id, bookingId) });
   if (!current) throw notFound("That booking");
   if (!ALLOWED[current.status].includes(action))
@@ -763,13 +784,18 @@ adminRouter.patch("/bookings/tables/:id", async (req, res) => {
     .update(tableBookings)
     .set({ status: ACTION_RESULT[action], decidedBy: req.user!.id, decidedAt: new Date() })
     .where(eq(tableBookings.id, bookingId));
-  res.json((await loadTableBookings(eq(tableBookings.id, bookingId), 1, 0))[0]);
+  const [b] = await loadTableBookings(eq(tableBookings.id, bookingId), 1, 0);
+  void emailDecision({
+    type: "table", reference: b.reference, guestName: b.guestName, email: b.email, status: ACTION_RESULT[action], message,
+    details: tableDetails(b),
+  });
+  res.json(b);
 });
 
 // ---------------------------------------------------------------------------
 // Blocked dates (endDate is not included, same as check-out)
 // ---------------------------------------------------------------------------
-async function loadBlocked(where?: SQL) {
+export async function loadBlocked(where?: SQL) {
   const rows = await db
     .select({ b: blockedDates, roomTypeName: roomTypes.name })
     .from(blockedDates)
@@ -931,6 +957,7 @@ adminRouter.get("/brief", async (_req, res) => {
     arrivals,
     departures,
     arrivalsTomorrow: arrivalsTomorrow.length,
+    arrivalsTomorrowList: arrivalsTomorrow,
     offsiteTonight: offsiteTonight.filter((b) => b.source === "offsite"),
     tablesToday,
     coversToday: tablesToday.filter((b) => b.status === "confirmed").reduce((n, b) => n + b.partySize, 0),
@@ -1005,7 +1032,7 @@ adminRouter.get("/calendar", async (req, res) => {
     .object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
     .refine((q) => q.from < q.to && dayRange(q.from, q.to).length <= 62, { message: "Ask for at most 62 days.", path: ["to"] })
     .parse(req.query);
-  const [rooms, tables, blocks, [{ rooms: totalRooms }]] = await Promise.all([
+  const [rooms, tables, blocks, [{ rooms: totalRooms }], tableBlockRows] = await Promise.all([
     loadRoomBookings(
       and(inArray(roomBookings.status, [...NOT_CANCELLED]), lte(roomBookings.checkIn, to), gte(roomBookings.checkOut, from)),
       [asc(roomBookings.checkIn)], 1000, 0,
@@ -1013,6 +1040,7 @@ adminRouter.get("/calendar", async (req, res) => {
     loadTableBookings(and(inArray(tableBookings.status, [...NOT_CANCELLED]), gte(tableBookings.date, from), lt(tableBookings.date, to)), 1000, 0),
     loadBlocked(and(lt(blockedDates.startDate, to), gt(blockedDates.endDate, from))),
     db.select({ rooms: sql<number>`coalesce(sum(${roomTypes.totalUnits}), 0)::int` }).from(roomTypes).where(eq(roomTypes.isActive, true)),
+    loadTableBlocks(from, to),
   ]);
-  res.json({ from, to, totalRooms, rooms, tables, blocks });
+  res.json({ from, to, totalRooms, rooms, tables, blocks, tableBlocks: tableBlockRows });
 });

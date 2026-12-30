@@ -6,6 +6,7 @@
 import { and, eq, ilike } from "drizzle-orm";
 import { db, pool } from "./index.js";
 import { menuCategories, menuItems, photos } from "./schema.js";
+import { guessMenuKind } from "../lib/menu.js";
 import { REAL_MENU } from "./menu-data.js";
 import { deleteUploadedFile } from "../lib/uploads.js";
 
@@ -27,7 +28,7 @@ async function load() {
     for (const [i, section] of REAL_MENU.entries()) {
       let [cat] = await tx.select().from(menuCategories).where(ilike(menuCategories.name, section.name));
       if (!cat) {
-        [cat] = await tx.insert(menuCategories).values({ name: section.name, sortOrder: i + 1 }).returning();
+        [cat] = await tx.insert(menuCategories).values({ name: section.name, sortOrder: i + 1, kind: guessMenuKind(section.name) }).returning();
         addedSections++;
       }
       for (const [j, dish] of section.items.entries()) {

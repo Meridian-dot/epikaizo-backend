@@ -12,10 +12,12 @@ export default function SettingsPage() {
   const { user } = useAdmin();
   if (user.role !== "manager") return <ErrorBox message="Only a manager can see this page." />;
   return (
-    <div className="max-w-3xl space-y-6">
+    <div>
       <PageTitle>Settings</PageTitle>
-      <SettingsCard />
-      <UsersCard me={user} />
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <SettingsCard />
+        <UsersCard me={user} />
+      </div>
     </div>
   );
 }

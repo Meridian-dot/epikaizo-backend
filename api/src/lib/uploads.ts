@@ -29,7 +29,7 @@ const TYPES: Record<string, string> = { jpg: ".jpg", png: ".png", webp: ".webp" 
 const CLOUD_FOLDER = "epikaizo";
 const MAX_SIDE = 1600;
 
-const useCloudinary = Boolean(env.CLOUDINARY_URL);
+export const useCloudinary = Boolean(env.CLOUDINARY_URL);
 if (useCloudinary) {
   // The SDK reads CLOUDINARY_URL from the environment; secure = always https links.
   cloudinary.config({ secure: true });
@@ -41,7 +41,8 @@ if (useCloudinary) {
 }
 
 // Full address of the API as browsers see it, e.g. http://localhost:4000 (local mode only).
-const publicBase = () => (env.PUBLIC_API_URL || `http://localhost:${env.PORT}`).replace(/\/$/, "");
+// On Render the service knows its own address, so photo links never point at "localhost" there.
+export const publicBase = () => (env.PUBLIC_API_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${env.PORT}`).replace(/\/$/, "");
 
 const receive = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 1 } }).single("file");
 

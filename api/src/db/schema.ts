@@ -131,6 +131,8 @@ export const menuCategories = pgTable("menu_categories", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   sortOrder: integer("sort_order").notNull().default(0),
+  // "food" or "drinks": decides which labels the dashboard offers (Vegan... or Alcohol-free...).
+  kind: text("kind").notNull().default("food"),
 });
 
 export const menuItems = pgTable("menu_items", {
@@ -248,6 +250,37 @@ export const tableBookings = pgTable(
     ...timestamps,
   },
   (t) => [index("table_bookings_slot_idx").on(t.date, t.timeSlot)],
+);
+
+// Restaurant seats taken out of use (private function, repairs, closed for the day).
+// Same date rule as blocked rooms: startDate included, endDate not included. On each of those
+// days the seats are gone from startTime up to endTime.
+export const tableBlocks = pgTable("table_blocks", {
+  id: serial("id").primaryKey(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  startTime: time("start_time").notNull(),
+  endTime: time("end_time").notNull(),
+  seats: integer("seats"), // empty = the whole restaurant
+  reason: text("reason").notNull().default(""),
+  createdAt: timestamps.createdAt,
+});
+
+// ---------- Booking emails ----------
+// One row per email the API tried to send, shown on the dashboard. The text itself is not stored.
+export const emailLog = pgTable(
+  "email_log",
+  {
+    id: serial("id").primaryKey(),
+    kind: text("kind").notNull(), // "staff_alert" | "guest_received" | "guest_decision"
+    reference: text("reference").notNull(), // the booking or enquiry it is about
+    recipient: text("recipient").notNull(),
+    subject: text("subject").notNull(),
+    status: text("status").notNull(), // "sent" | "failed"
+    error: text("error").notNull().default(""),
+    createdAt: timestamps.createdAt,
+  },
+  (t) => [index("email_log_created_idx").on(t.createdAt)],
 );
 
 // ---------- Website visits (for the dashboard's stats) ----------

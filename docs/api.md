@@ -223,17 +223,32 @@ All need a logged-in session: `POST /auth/login` sets an httpOnly cookie (`epk_s
 | `GET /admin/content`; `PUT /admin/content/:key` | Staff | Body `{ title, subtitle, sections: [{ heading, body }] }`; also updates the plain `body` column |
 | `GET /admin/settings` / `PUT /admin/settings` | Staff / Manager | Whole `SiteSettings` object. PUT also updates `restaurant_settings` |
 | `GET, POST /admin/users`; `PATCH, DELETE /admin/users/:id` | Manager | Can't delete yourself or the last manager |
-| `GET /admin/bookings/rooms`, `GET, PATCH /admin/bookings/rooms/:id` | Staff | List with filters; PATCH `{ action: confirm | decline | cancel }`. Items include `setup`, `pricePerNight`, `totalPrice` and `childrenUnder12` as booked (older bookings: `setup` "Not recorded", price from the room). Confirm re-checks the room is still free (`409 unavailable`), e.g. for an expired request. No guest email yet |
+| `GET /admin/bookings/rooms`, `GET, PATCH /admin/bookings/rooms/:id` | Staff | List with filters; PATCH `{ action: confirm | decline | cancel }`. Items include `setup`, `pricePerNight`, `totalPrice` and `childrenUnder12` as booked (older bookings: `setup` "Not recorded", price from the room). Confirm re-checks the room is still free (`409 unavailable`), e.g. for an expired request. The guest is emailed when emails are on |
 | `GET /admin/bookings/tables`, `PATCH /admin/bookings/tables/:id` | Staff | Same. Items include `source` (`website`, `phone`, `walk_in`, `offsite`) |
 | `POST /admin/bookings/tables` | Staff | A booking staff took by phone, walk-in or elsewhere: `{ date, timeSlot, partySize, guestName, phone, email?, notes?, source: phone\|walk_in\|offsite }`. Saved as confirmed |
 | `GET, POST /admin/blocked-dates`; `DELETE /admin/blocked-dates/:id` | Staff | Optional `source`: `blocked` (default, out of use) or `offsite` (booked by phone/walk-in/another website). Both are subtracted by `GET /rooms/:id/availability` |
 | `GET /admin/orders` | Staff | Always an empty list for now |
 | `GET /admin/event-enquiries?status=new\|handled`; `PATCH /admin/event-enquiries/:id` | Staff | Paged list, newest first. PATCH `{ status: "new" \| "handled" }` records who handled it |
 
+### Added 30 Dec 2026 (migration `0004_dashboard_notes`)
+
+Everything here is additive: no existing path, field or column was removed or renamed.
+
+| Method and path | Role | Notes |
+| --- | --- | --- |
+| `GET /admin/notifications` | Staff | `{ emailsOn, items, emails }`: the 20 newest website requests (`type: room\|table\|event`) and the last 20 booking emails with `status: sent\|failed` |
+| `GET /admin/bookings/period?from=&to=` | Staff | Up to 366 days, `to` excluded. `{ made: { rooms, tables }, takingPlace: { rooms, tables, offsite } }`, at most 500 of each |
+| `GET, POST /admin/table-blocks`; `DELETE /admin/table-blocks/:id` | Staff | Restaurant seats out of use: `{ startDate, endDate (excluded), startTime, endTime, seats (null = all), reason }`. Subtracted by `GET /public/restaurant/slots` and `POST /public/bookings/tables` |
+| `GET /admin/bookings/tables/:id` | Staff | One table booking |
+| `GET /admin/diagnostics` | Manager | Whether the database, photo storage and emails are set up. Never returns keys |
+
+Also: `GET /admin/calendar` adds `tableBlocks`; `GET /admin/brief` adds `arrivalsTomorrowList`; `GET /admin/summary` adds `emailsOn`; menu categories have `kind: "food" \| "drinks"` (admin only); `dietaryTags` also accepts `contains-alcohol`, `alcohol-free`, `contains-caffeine`, `caffeine-free`, `sugar-free` and `dairy-free`.
+
+**Booking emails** (Brevo web API, off until `BREVO_API_KEY` and `EMAIL_FROM` are set): a new room, table or event request emails staff (`BOOKING_ALERT_EMAILS`, or the Settings email) and the guest; confirming, declining or cancelling emails the guest with the optional `message`. They are sent in the background, so an email problem never fails a booking.
+
 ### Still to build
 
 - Food orders (table, public `POST`, admin `PATCH /admin/orders/:id`).
-- Guest emails when a booking is decided.
 - Login lockout is live: 5 wrong passwords for one username from one connection, then 15 minutes (`429 too_many_attempts`).
 
 ### Original plan (for reference)

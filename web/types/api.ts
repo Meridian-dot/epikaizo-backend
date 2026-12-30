@@ -10,7 +10,10 @@ export type OrderStatus = "received" | "accepted" | "out_for_delivery" | "ready"
   | "completed" | "declined" | "cancelled";
 export type PaymentMethod = "cash" | "card";
 export type ContentKey = "home" | "about" | "rooms" | "restaurant" | "events" | "contact";
-export type DietaryTag = "vegetarian" | "vegan" | "halal" | "gluten-free" | "contains-nuts" | "spicy";
+export type DietaryTag = "vegetarian" | "vegan" | "halal" | "gluten-free" | "contains-nuts" | "spicy"
+  // for drinks
+  | "contains-alcohol" | "alcohol-free" | "contains-caffeine" | "caffeine-free" | "sugar-free" | "dairy-free";
+export type MenuKind = "food" | "drinks";
 export type ContactTopic = "general" | "event" | "group_dining";
 
 // ---- Shared ----
@@ -80,7 +83,7 @@ export interface AdminRoom { id: number; name: string; slug: string; description
   totalUnits: number; isActive: boolean; sortOrder: number; amenityIds: number[];
   photos: Photo[]; setups: AdminSetup[]; createdAt: Timestamp; updatedAt: Timestamp }
 export interface Upload { url: string; width: number; height: number }
-export interface MenuCategory { id: number; name: string; sortOrder: number; itemCount: number }
+export interface MenuCategory { id: number; name: string; sortOrder: number; itemCount: number; kind: MenuKind }
 export interface MenuItem { id: number; categoryId: number; name: string; description: string;
   price: number; dietaryTags: DietaryTag[]; isAvailable: boolean; sortOrder: number;
   sideOptions: string[]; photo: Photo | null }
@@ -89,7 +92,7 @@ export interface Order extends PublicOrder { id: number; guestName: string; phon
   updatedAt: Timestamp; decidedBy: DecidedBy | null }
 export interface RoomBooking { id: number; reference: string; roomType: { id: number; name: string };
   setup: { id: number; name: string }; checkIn: IsoDate; checkOut: IsoDate; nights: number;
-  guests: number; pricePerNight: number; totalPrice: number; guestName: string; email: string;
+  guests: number; childrenUnder12?: number; pricePerNight: number; totalPrice: number; guestName: string; email: string;
   phone: string; notes: string; status: BookingStatus; expiresAt: Timestamp | null;
   decidedAt: Timestamp | null; decidedBy: DecidedBy | null; createdAt: Timestamp }
 export interface TableBooking { id: number; reference: string; date: IsoDate; timeSlot: TimeOfDay;
@@ -105,12 +108,13 @@ export interface BlockedDate { id: number; roomTypeId: number; roomTypeName: str
 
 export interface Summary { pendingRoomRequests: number; pendingTableRequests: number;
   newOrders: number; ordersInProgress: number; arrivalsToday: number;
-  departuresToday: number; tableBookingsToday: number }
+  departuresToday: number; tableBookingsToday: number;
+  emailsOn?: boolean } // true once booking emails are set up on the API
 
 // ---- Dashboard home and calendar (GET /admin/brief, /admin/stats, /admin/calendar) ----
 export interface Brief { date: IsoDate; totalRooms: number; roomsOccupiedTonight: number;
   roomsBlockedTonight: number; guestsInHouse: number; arrivals: RoomBooking[]; departures: RoomBooking[];
-  arrivalsTomorrow: number; offsiteTonight: BlockedDate[]; tablesToday: TableBooking[]; coversToday: number;
+  arrivalsTomorrow: number; arrivalsTomorrowList: RoomBooking[]; offsiteTonight: BlockedDate[]; tablesToday: TableBooking[]; coversToday: number;
   mealsDue: Order[];
   unconfirmed: { rooms: RoomBooking[]; tables: TableBooking[]; roomCount: number; tableCount: number } }
 export type StatsDays = 7 | 30 | 90 | 365;
@@ -121,4 +125,26 @@ export interface Stats { days: StatsDays; from: IsoDate; to: IsoDate; totalRooms
     occupancy: number; tableBookings: number; covers: number };
   series: StatsDay[] }
 export interface CalendarData { from: IsoDate; to: IsoDate; totalRooms: number;
-  rooms: RoomBooking[]; tables: TableBooking[]; blocks: BlockedDate[] }
+  rooms: RoomBooking[]; tables: TableBooking[]; blocks: BlockedDate[]; tableBlocks: TableBlock[] }
+// Restaurant seats out of use from startTime to endTime on each day. endDate exclusive. seats null = the whole restaurant.
+export interface TableBlock { id: number; startDate: IsoDate; endDate: IsoDate; startTime: TimeOfDay; endTime: TimeOfDay;
+  seats: number | null; reason: string }
+
+// GET /admin/bookings/period: every booking behind one bar of a chart
+export interface PeriodBookings { from: IsoDate; to: IsoDate;
+  made: { rooms: RoomBooking[]; tables: TableBooking[] };
+  takingPlace: { rooms: RoomBooking[]; tables: TableBooking[]; offsite: BlockedDate[] } }
+
+// GET /admin/notifications
+export interface NotificationItem { type: "room" | "table" | "event"; id: number; reference: string; guestName: string;
+  date: IsoDate | null; detail: string; status: string; createdAt: Timestamp }
+export interface EmailRecord { id: number; kind: "staff_alert" | "guest_received" | "guest_decision"; reference: string;
+  recipient: string; subject: string; status: "sent" | "failed"; error: string; createdAt: Timestamp }
+export interface Notifications { emailsOn: boolean; items: NotificationItem[]; emails: EmailRecord[] }
+
+// GET /admin/diagnostics (manager only)
+export interface Diagnostics {
+  api: { environment: string; node: string; uptimeSeconds: number; address: string };
+  database: { ok: boolean; responseMs: number; version: string; migrations: number | null };
+  photos: { storage: "cloudinary" | "disk"; ok: boolean; total: number; brokenLinks: number };
+  emails: { on: boolean; staffRecipients: number; dashboardLink: boolean; sent30Days: number; failed30Days: number } }

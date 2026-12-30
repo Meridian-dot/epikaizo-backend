@@ -22,6 +22,7 @@ import {
 import { env } from "../env.js";
 import { sectionsToBody, type PageSection } from "../lib/content.js";
 import { DEFAULT_SETTINGS } from "../lib/settings.js";
+import { guessMenuKind } from "../lib/menu.js";
 import { REAL_MENU } from "./menu-data.js";
 
 if (env.NODE_ENV === "production") {
@@ -42,7 +43,7 @@ async function seed() {
     await tx.execute(sql`
       truncate table room_bookings, table_bookings, blocked_dates, photos,
         room_type_amenities, amenities, room_types, menu_items, menu_categories,
-        page_content, restaurant_settings, room_setups, site_settings
+        page_content, restaurant_settings, room_setups, site_settings, table_blocks, email_log
       restart identity cascade
     `);
 
@@ -121,7 +122,7 @@ async function seed() {
 
     // --- Menu: the restaurant's real menu (menu-data.ts) ---
     for (const [i, section] of REAL_MENU.entries()) {
-      const [cat] = await tx.insert(menuCategories).values({ name: section.name, sortOrder: i + 1 }).returning();
+      const [cat] = await tx.insert(menuCategories).values({ name: section.name, sortOrder: i + 1, kind: guessMenuKind(section.name) }).returning();
       await tx.insert(menuItems).values(
         section.items.map((d, j) => ({
           categoryId: cat.id,

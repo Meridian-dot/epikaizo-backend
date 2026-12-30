@@ -4,7 +4,7 @@
 // Room counts, setups and prices use the client's answers (dev-c/requirements.md), not v1.1's placeholders.
 import type {
   AdminRoom, Amenity, BlockedDate, MenuCategory, MenuItem, Order, PageContent, Photo,
-  RoomBooking, SiteSettings, TableBooking, User,
+  RoomBooking, SiteSettings, TableBlock, TableBooking, User,
 } from "@/types/api";
 
 const now = Date.now();
@@ -76,9 +76,9 @@ export const gallery: Photo[] = [
 // ---------- Menu (DUMMY menu, placeholder prices) ----------
 const SIDES = ["Chips", "Rice", "Veggie", "Pasta", "Spaghetti", "Pap", "Baked potatoes", "Boiled potatoes"];
 export const menuCategories: MenuCategory[] = [
-  { id: 1, name: "Breakfast", sortOrder: 1, itemCount: 0 },
-  { id: 2, name: "Main Course: Red Meat", sortOrder: 2, itemCount: 0 },
-  { id: 3, name: "Drinks", sortOrder: 3, itemCount: 0 },
+  { id: 1, name: "Breakfast", sortOrder: 1, itemCount: 0, kind: "food" },
+  { id: 2, name: "Main Course: Red Meat", sortOrder: 2, itemCount: 0, kind: "food" },
+  { id: 3, name: "Drinks", sortOrder: 3, itemCount: 0, kind: "drinks" },
 ];
 export const menuItems: MenuItem[] = [
   { id: 1, categoryId: 1, name: "DUMMY Full breakfast", description: "Eggs, bacon, sausage, toast and coffee.", price: 120, dietaryTags: [], isAvailable: true, sortOrder: 1, sideOptions: [], photo: null },
@@ -199,3 +199,6 @@ export const settings: SiteSettings = {
   ordering: { roomService: { from: "19:00", to: "22:00", deliveryFee: 20 }, collection: { from: "21:00", to: "22:00" },
     prepMinutes: 45, paymentMethods: ["cash", "card"] },
 };
+
+// ---------- Blocked restaurant seats ----------
+export const tableBlocks: TableBlock[] = [];
