@@ -5,7 +5,7 @@ import { api, ApiError } from "./api";
 import * as mock from "./admin-mock-data";
 import type {
   AdminRoom, AdminSetup, Amenity, BlockedDate, Brief, CalendarData, Stats, StatsDays, TableBookingSource, BookingAction, BookingStatus, ContentKey, IsoDate, MenuCategory,
-  MenuItem, Order, OrderStatus, OrderType, PageContent, PageSection, Paged, Photo, Role, RoomBooking, SiteSettings,
+  EventEnquiry, MenuItem, Order, OrderStatus, OrderType, PageContent, PageSection, Paged, Photo, Role, RoomBooking, SiteSettings,
   Summary, TableBooking, Upload, User, Diagnostics, MenuKind, Notifications, PeriodBookings, TableBlock,
 } from "@/types/api";
 
@@ -711,3 +711,14 @@ export const getDiagnostics = () =>
         emails: { on: false, staffRecipients: 0, dashboardLink: false, sent30Days: 0, failed30Days: 0 },
       }))
     : call<Diagnostics>("/admin/diagnostics");
+
+// ---------------------------------------------------------------------------
+// Meetings and events enquiries from the website
+// ---------------------------------------------------------------------------
+export const getEnquiries = (status?: "new" | "handled") =>
+  mocked("orders")
+    ? fake(() => page<EventEnquiry>([], 1, 100))
+    : call<Paged<EventEnquiry>>(`/admin/event-enquiries?${toQuery({ status, pageSize: 100 })}`);
+
+export const setEnquiryStatus = (id: number, status: "new" | "handled") =>
+  call<EventEnquiry>(`/admin/event-enquiries/${id}`, json("PATCH", { status }));
