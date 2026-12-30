@@ -27,6 +27,7 @@ export interface SiteSettings {
   contact: { phone: string; whatsapp: string; email: string; address: string };
   links: { instagram: string; googleMaps: string };
   checkInTime: TimeOfDay; checkOutTime: TimeOfDay;
+  hallAreaM2?: number | null; // null = not shown on the website
   restaurant: { openingTime: TimeOfDay; closingTime: TimeOfDay; slotMinutes: 15 | 30 | 60;
     diningMinutes: number; maxCoversPerSlot: number; preOrderNoticeMinutes: number };
   ordering: { roomService: { from: TimeOfDay; to: TimeOfDay; deliveryFee: number };
@@ -136,7 +137,7 @@ export interface PeriodBookings { from: IsoDate; to: IsoDate;
   takingPlace: { rooms: RoomBooking[]; tables: TableBooking[]; offsite: BlockedDate[] } }
 
 // GET /admin/notifications
-export interface NotificationItem { type: "room" | "table" | "event"; id: number; reference: string; guestName: string;
+export interface NotificationItem { type: "room" | "table" | "event" | "order"; id: number; reference: string; guestName: string;
   date: IsoDate | null; detail: string; status: string; createdAt: Timestamp }
 export interface EmailRecord { id: number; kind: "staff_alert" | "guest_received" | "guest_decision"; reference: string;
   recipient: string; subject: string; status: "sent" | "failed"; error: string; createdAt: Timestamp }
@@ -148,3 +149,7 @@ export interface Diagnostics {
   database: { ok: boolean; responseMs: number; version: string; migrations: number | null };
   photos: { storage: "cloudinary" | "disk"; ok: boolean; total: number; brokenLinks: number };
   emails: { on: boolean; staffRecipients: number; dashboardLink: boolean; sent30Days: number; failed30Days: number } }
+
+// GET /admin/event-enquiries
+export interface EventEnquiry { id: number; reference: string; guestName: string; organisation: string; email: string; phone: string;
+  date: IsoDate | null; people: number | null; message: string; status: "new" | "handled"; handledBy: DecidedBy | null; createdAt: Timestamp }
