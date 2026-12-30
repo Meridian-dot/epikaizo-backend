@@ -12,7 +12,7 @@ import { Button, Card, ErrorBox, Loading, PageTitle } from "@/components/admin/u
 const APIS: [string, string][] = [
   ["GET /public/rooms, /public/menu, /public/content/:key, /public/settings", "What the website shows"],
   ["GET /rooms/:id/availability, /public/restaurant/slots", "Free rooms and seats"],
-  ["POST /public/bookings/rooms, /public/bookings/tables, /public/event-enquiries", "Requests from the website"],
+  ["POST /public/bookings/rooms, /public/bookings/tables, /public/orders, /public/event-enquiries", "Requests from the website"],
   ["POST /public/visits", "Counts page views"],
   ["/auth/login, /auth/logout, /auth/me", "Staff login"],
   ["/admin/rooms, /setups, /amenities, /photos, /uploads", "Rooms and photos"],
