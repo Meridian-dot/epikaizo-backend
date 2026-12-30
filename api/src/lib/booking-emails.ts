@@ -130,6 +130,8 @@ export async function emailDecision(d: {
 
 const ORDER_ANSWER = {
   accepted: { title: "The kitchen has your order", intro: "We are preparing it now." },
+  out_for_delivery: { title: "Your order is on its way", intro: "It is being brought to your room now." },
+  ready: { title: "Your order is ready", intro: "You can collect it at the restaurant, or we will bring it to your table." },
   declined: { title: "Sorry, we can't take this order", intro: "Please call us if we can help with something else." },
   cancelled: { title: "Your order has been cancelled", intro: "Please call us if you have any questions." },
 } as const;
