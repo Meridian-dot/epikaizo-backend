@@ -13,11 +13,11 @@ import { useAdmin } from "./AdminContext";
 
 const SEEN_KEY = "epk-notifications-seen"; // when this browser last opened the bell
 const EVERY_MS = 30_000;
-const TITLE = { room: "New room request", table: "New table request", event: "New event enquiry" } as const;
+const TITLE = { room: "New room request", table: "New table request", event: "New event enquiry", order: "New food order" } as const;
 const KIND = { staff_alert: "To staff", guest_received: "To guest: request received", guest_decision: "To guest: answer" } as const;
 
-export const notificationHref = (n: Pick<NotificationItem, "type" | "id">) =>
-  n.type === "room" ? `/admin/bookings/rooms/${n.id}` : n.type === "table" ? `/admin/bookings/tables/${n.id}` : null;
+export const notificationHref = (n: Pick<NotificationItem, "type" | "id" | "reference">) =>
+  n.type === "room" ? `/admin/bookings/rooms/${n.id}` : n.type === "table" ? `/admin/bookings/tables/${n.id}` : n.type === "order" ? `/admin/orders?q=${n.reference}` : "/admin/enquiries";
 const line = (n: NotificationItem) => `${n.reference} · ${n.guestName}`;
 const when = (n: NotificationItem) => [n.date ? niceDate(n.date) : "", n.detail].filter(Boolean).join(" · ");
 

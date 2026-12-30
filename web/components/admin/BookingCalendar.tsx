@@ -111,7 +111,7 @@ export function BookingCalendar({ mode, selected, onPickDay, reloadKey, onChange
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-500">
           <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-full bg-amber-500 align-middle" />Waiting for an answer</span>
           <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-rose-200 align-middle" />Public holiday</span>
-          {showRooms && <span><span className="mr-1 inline-block h-1 w-5 rounded-full bg-[#B9942C] align-middle" />How full the guesthouse is that night</span>}
+          {showRooms && <span><span className="mr-1 inline-block h-1 w-5 rounded-full bg-[#B9942C] align-middle" />How full the guest house is that night</span>}
         </p>
         {cal.loading && !cal.data && <Loading />}
       </Card>
