@@ -6,12 +6,14 @@ import { db } from "../db/index.js";
 import { siteSettings } from "../db/schema.js";
 import { env } from "../env.js";
 import { emailsOn, SENDER_NAME, sendEmail } from "./email.js";
+import type { StoredOrderLine } from "../db/schema.js";
+import { describeLines } from "../services/orders.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "./settings.js";
 
 export type Details = [label: string, value: string][];
-type RequestType = "room" | "table" | "event";
+type RequestType = "room" | "table" | "event" | "order";
 
-const NOUN: Record<RequestType, string> = { room: "room booking", table: "table booking", event: "event enquiry" };
+const NOUN: Record<RequestType, string> = { room: "room booking", table: "table booking", event: "event enquiry", order: "food order" };
 
 /** Guests type these values, so they are never put into HTML as they are. */
 export const escapeHtml = (s: string) =>
@@ -38,6 +40,13 @@ export const tableDetails = (b: { date: string; timeSlot: string; partySize: num
   ["Date", day(b.date)],
   ["Time", b.timeSlot.slice(0, 5)],
   ["People", String(b.partySize)],
+];
+
+export const orderDetails = (o: { type: string; roomNumber: string | null; items: StoredOrderLine[]; deliveryFee: number; total: number; paymentMethod: string }): Details => [
+  ["Order", describeLines(o.items)],
+  ["For", o.type === "room_service" ? `Room ${o.roomNumber}` : o.type === "table" ? "Your table" : "Collection at the restaurant"],
+  ...(o.deliveryFee ? [["Room delivery", money(o.deliveryFee)] as [string, string]] : []),
+  ["Total", `${money(o.total)}, pay by ${o.paymentMethod} when you get it`],
 ];
 
 export function layout(title: string, intro: string, rows: Details, after = ""): string {
@@ -116,5 +125,29 @@ export async function emailDecision(d: {
     });
   } catch (e) {
     console.error(`Email for ${d.reference} could not be prepared:`, e);
+  }
+}
+
+const ORDER_ANSWER = {
+  accepted: { title: "The kitchen has your order", intro: "We are preparing it now." },
+  declined: { title: "Sorry, we can't take this order", intro: "Please call us if we can help with something else." },
+  cancelled: { title: "Your order has been cancelled", intro: "Please call us if you have any questions." },
+} as const;
+
+export async function emailOrderUpdate(o: Parameters<typeof orderDetails>[0] & {
+  reference: string; guestName: string; email: string; status: keyof typeof ORDER_ANSWER; message?: string;
+}): Promise<void> {
+  if (!emailsOn() || !isRealEmail(o.email)) return;
+  try {
+    const c = await contact();
+    const a = ORDER_ANSWER[o.status];
+    const note = o.message ? `<p style="white-space:pre-wrap;background:#f5f5f4;padding:12px">${escapeHtml(o.message)}</p>` : "";
+    await sendEmail({
+      kind: "guest_decision", reference: o.reference, to: o.email, replyTo: isRealEmail(c.email) ? c.email : undefined,
+      subject: `${a.title} (${o.reference})`,
+      html: layout(a.title, `Dear ${oneLine(o.guestName)}. ${a.intro}`, [["Reference", o.reference], ...orderDetails(o)], `${note}<p>Phone: ${escapeHtml(c.phone)}</p>`),
+    });
+  } catch (e) {
+    console.error(`Email for ${o.reference} could not be prepared:`, e);
   }
 }
