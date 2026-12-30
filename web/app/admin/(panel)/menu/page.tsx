@@ -16,6 +16,7 @@ import { Button, Card, ErrorBox, Field, inputClass, Loading, PageTitle, Toggle }
 const FOOD_TAGS: { value: DietaryTag; label: string }[] = [
   { value: "vegetarian", label: "Vegetarian" }, { value: "vegan", label: "Vegan" }, { value: "halal", label: "Halal" },
   { value: "gluten-free", label: "Gluten-free" }, { value: "contains-nuts", label: "Contains nuts" }, { value: "spicy", label: "Spicy" },
+  { value: "dairy-free", label: "Lactose-free (no milk, butter, cream or cheese)" },
 ];
 const DRINK_TAGS: { value: DietaryTag; label: string }[] = [
   { value: "contains-alcohol", label: "Contains alcohol" }, { value: "alcohol-free", label: "Alcohol-free" },
