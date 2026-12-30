@@ -21,6 +21,7 @@ const NAV: NavItem[] = [
   { href: "/admin", label: "Dashboard" },
   { href: "/admin/calendar", label: "Calendar", also: "/admin/bookings", badge: (s) => s.pendingRoomRequests + s.pendingTableRequests },
   { href: "/admin/orders", label: "Food orders", badge: (s) => s.newOrders },
+  { href: "/admin/enquiries", label: "Events" },
   { href: "/admin/rooms", label: "Rooms" },
   { href: "/admin/menu", label: "Menu" },
   { href: "/admin/content", label: "Website" },
