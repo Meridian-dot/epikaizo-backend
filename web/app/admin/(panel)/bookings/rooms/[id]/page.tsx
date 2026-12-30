@@ -48,6 +48,9 @@ export default function RoomBookingDetail() {
       {b.status === "pending" && b.expiresAt && (
         <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Holds the room until {windhoekTime(b.expiresAt)}</p>
       )}
+      {b.status === "expired" && (
+        <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Nobody answered in time, so the room is no longer held. The guest still needs an answer: confirm it if a room is free, or decline it.</p>
+      )}
       {b.status !== "declined" && b.status !== "cancelled" && (
         <p className="rounded-lg bg-stone-200 p-3 font-medium">Set up the room as: {b.setup.name}. Staff need 2 hours to change beds.</p>
       )}
