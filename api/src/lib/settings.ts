@@ -22,6 +22,8 @@ export const SiteSettingsSchema = z.object({
     maxCoversPerSlot: z.number().int().min(1).max(1000),
     preOrderNoticeMinutes: z.number().int().min(0).max(10080),
   }),
+  // The hall's floor area for the Meetings & Events page. null = not shown.
+  hallAreaM2: z.number().min(1).max(100000).nullable().optional().default(null),
   ordering: z.object({
     roomService: z.object({ from: Time, to: Time, deliveryFee: Money }),
     collection: z.object({ from: Time, to: Time }),
@@ -32,28 +34,29 @@ export const SiteSettingsSchema = z.object({
 
 export type SiteSettings = z.infer<typeof SiteSettingsSchema>;
 
-// Used by the seed, and returned if the row is missing. PLACEHOLDER values.
+// Used by the seed, and returned if the row is missing.
 export const DEFAULT_SETTINGS: SiteSettings = {
   contact: {
-    phone: "+264 81 000 0000",
-    whatsapp: "+264 81 000 0000",
-    email: "info@example.com",
-    address: "Placeholder address, Outapi",
+    phone: "+264 81 823 0233",
+    whatsapp: "+264 81 823 0233",
+    email: "epikaizoguesthouse@gmail.com",
+    address: "Erf 1140, Outapi, Omusati Region, Namibia",
   },
-  links: { instagram: "", googleMaps: "" },
+  links: { instagram: "https://www.instagram.com/epikaizoguest/", googleMaps: "https://maps.app.goo.gl/6U1rnV8P3Scc36j1A" },
   checkInTime: "12:00",
   checkOutTime: "10:00",
   restaurant: {
-    openingTime: "11:00",
+    openingTime: "08:00",
     closingTime: "22:00",
     slotMinutes: 30,
     diningMinutes: 120,
-    maxCoversPerSlot: 20,
+    maxCoversPerSlot: 70,
     preOrderNoticeMinutes: 180,
   },
+  hallAreaM2: null,
   ordering: {
-    roomService: { from: "19:00", to: "22:00", deliveryFee: 20 },
-    collection: { from: "11:00", to: "22:00" },
+    roomService: { from: "08:00", to: "22:00", deliveryFee: 20 },
+    collection: { from: "08:00", to: "22:00" },
     prepMinutes: 45,
     paymentMethods: ["cash", "card"],
   },

@@ -26,7 +26,7 @@ export default function RoomsPage() {
       {loading && <Loading />}
       {error && <ErrorBox message={error} onRetry={reload} />}
       {rooms && <p className="mb-4 text-stone-600">{totalRooms} rooms shown on the website.</p>}
-      <ul className="grid gap-3 md:grid-cols-2">
+      <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {rooms?.map((r) => (
           <li key={r.id}>
             <Link href={`/admin/rooms/${r.id}`} className="block">

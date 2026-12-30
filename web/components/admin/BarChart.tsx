@@ -1,11 +1,11 @@
 // web/components/admin/BarChart.tsx
-// A small one-series bar chart (no chart library needed). Hover or tap a bar for its value.
+// A small one-series bar chart (no chart library needed). Hover a bar for its value, click it to open the bookings behind it.
 "use client";
 import { useState } from "react";
 
-export type Bar = { label: string; detail: string; value: number };
+export type Bar = { label: string; detail: string; value: number; from: string; to: string }; // to is not included
 
-export function BarChart({ title, bars, unit }: { title: string; bars: Bar[]; unit: string }) {
+export function BarChart({ title, bars, unit, onPick }: { title: string; bars: Bar[]; unit: string; onPick: (bar: Bar) => void }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...bars.map((b) => b.value));
   // Round the top of the scale to a tidy number for the gridline label.
@@ -22,10 +22,10 @@ export function BarChart({ title, bars, unit }: { title: string; bars: Bar[]; un
       <figcaption className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-semibold">{title}</span>
         <span className="text-sm text-stone-600" aria-live="polite">
-          {shown ? <><b className="text-stone-900">{shown.value.toLocaleString()}</b> {unit} · {shown.detail}</> : "Hover a bar for details"}
+          {shown ? <><b className="text-stone-900">{shown.value.toLocaleString()}</b> {unit} · {shown.detail}</> : "Click a bar to see its bookings"}
         </span>
       </figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-44 w-full" role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-44 w-full" role="group" aria-label={title} onMouseLeave={() => setHover(null)}>
         {[0, top / 2, top].map((v) => (
           <g key={v}>
             <line x1={padL} x2={W} y1={y(v)} y2={y(v)} stroke="#e7e5e4" strokeWidth="1" />
@@ -38,9 +38,11 @@ export function BarChart({ title, bars, unit }: { title: string; bars: Bar[]; un
           const w = Math.max(1, bw - gap);
           const r = Math.min(4, w / 2, h);
           return (
-            <g key={i} onMouseEnter={() => setHover(i)} onClick={() => setHover(i)}>
+            <g key={i} role="button" tabIndex={0} aria-label={`${b.detail}: ${b.value} ${unit}. Show bookings`} className="cursor-pointer outline-none"
+              onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onClick={() => onPick(b)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(b); } }}>
               {/* Bigger invisible target than the bar itself */}
-              <rect x={padL + i * bw} y={0} width={bw} height={H - padB} fill="transparent" />
+              <rect x={padL + i * bw} y={0} width={bw} height={H} fill={hover === i ? "#fef3c7" : "transparent"} />
               {h > 0 && (
                 <path
                   d={`M${x},${H - padB} v${-(h - r)} q0,${-r} ${r},${-r} h${w - 2 * r} q${r},0 ${r},${r} v${h - r} z`}

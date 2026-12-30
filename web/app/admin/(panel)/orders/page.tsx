@@ -45,7 +45,7 @@ function OrdersScreen() {
   }, [reload, refreshSummary]);
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <PageTitle>Food orders</PageTitle>
       <Card>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -70,7 +70,7 @@ function OrdersScreen() {
       {list.loading && !list.data && <Loading />}
       {list.error && <ErrorBox message={list.error} onRetry={reload} />}
       {list.data?.items.length === 0 && <p className="text-stone-600">No orders here.</p>}
-      <ul className="space-y-3">
+      <ul className="grid items-start gap-3 lg:grid-cols-2 xl:grid-cols-3">
         {list.data?.items.map((o) => (
           <li key={o.id}><OrderCard order={o} onChanged={() => { reload(); refreshSummary(); }} /></li>
         ))}

@@ -131,6 +131,8 @@ export const menuCategories = pgTable("menu_categories", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   sortOrder: integer("sort_order").notNull().default(0),
+  // "food" or "drinks": decides which labels the dashboard offers (Vegan... or Alcohol-free...).
+  kind: text("kind").notNull().default("food"),
 });
 
 export const menuItems = pgTable("menu_items", {
@@ -248,6 +250,70 @@ export const tableBookings = pgTable(
     ...timestamps,
   },
   (t) => [index("table_bookings_slot_idx").on(t.date, t.timeSlot)],
+);
+
+// Restaurant seats taken out of use (private function, repairs, closed for the day).
+// Same date rule as blocked rooms: startDate included, endDate not included. On each of those
+// days the seats are gone from startTime up to endTime.
+export const tableBlocks = pgTable("table_blocks", {
+  id: serial("id").primaryKey(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  startTime: time("start_time").notNull(),
+  endTime: time("end_time").notNull(),
+  seats: integer("seats"), // empty = the whole restaurant
+  reason: text("reason").notNull().default(""),
+  createdAt: timestamps.createdAt,
+});
+
+// ---------- Food orders ----------
+// Room service, collection, and dishes ordered ahead with a table booking.
+export type StoredOrderLine = { menuItemId: number; name: string; quantity: number; side: string | null; notes: string; unitPrice: number; lineTotal: number };
+
+export const foodOrders = pgTable(
+  "food_orders",
+  {
+    id: serial("id").primaryKey(),
+    reference: text("reference").notNull().unique(), // e.g. EPK-F-7K3Q9
+    type: text("type").$type<"room_service" | "collection" | "table">().notNull(),
+    status: text("status")
+      .$type<"received" | "accepted" | "out_for_delivery" | "ready" | "completed" | "declined" | "cancelled">()
+      .notNull()
+      .default("received"),
+    roomNumber: text("room_number"), // room service only
+    tableBookingId: integer("table_booking_id").references(() => tableBookings.id, { onDelete: "cascade" }),
+    // Names and prices are copied from the menu when the order is placed, so later menu edits don't change it.
+    items: jsonb("items").$type<StoredOrderLine[]>().notNull(),
+    subtotal: numeric("subtotal", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    deliveryFee: numeric("delivery_fee", { precision: 10, scale: 2, mode: "number" }).notNull().default(0),
+    total: numeric("total", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    paymentMethod: text("payment_method").$type<"cash" | "card">().notNull(),
+    guestName: text("guest_name").notNull(),
+    phone: text("phone").notNull(),
+    email: text("email").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    estimatedReadyAt: timestamp("estimated_ready_at", { withTimezone: true }),
+    decidedBy: integer("decided_by").references(() => adminUsers.id),
+    ...timestamps,
+  },
+  (t) => [index("food_orders_status_idx").on(t.status, t.createdAt)],
+);
+
+// ---------- Booking emails ----------
+// One row per email the API tried to send, shown on the dashboard. The text itself is not stored.
+export const emailLog = pgTable(
+  "email_log",
+  {
+    id: serial("id").primaryKey(),
+    kind: text("kind").notNull(), // "staff_alert" | "guest_received" | "guest_decision"
+    reference: text("reference").notNull(), // the booking or enquiry it is about
+    recipient: text("recipient").notNull(),
+    subject: text("subject").notNull(),
+    status: text("status").notNull(), // "sent" | "failed"
+    error: text("error").notNull().default(""),
+    createdAt: timestamps.createdAt,
+  },
+  (t) => [index("email_log_created_idx").on(t.createdAt)],
 );
 
 // ---------- Website visits (for the dashboard's stats) ----------

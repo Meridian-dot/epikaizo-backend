@@ -19,6 +19,12 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // Room bookings, table bookings and blocked dates now live in the calendar. Old links and bookmarks still work.
+  async redirects() {
+    return ["/admin/bookings/rooms", "/admin/bookings/tables", "/admin/blocked-dates"].map((source) => ({
+      source, destination: "/admin/calendar", permanent: false,
+    }));
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/:path*` }];
   },

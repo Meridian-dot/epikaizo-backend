@@ -25,20 +25,22 @@ export default function RoomEditPage() {
   if (amenities.error) return <ErrorBox message={amenities.error} onRetry={amenities.reload} />;
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <Link href="/admin/rooms" className="text-sm underline">← All rooms</Link>
       <PageTitle>{isNew ? "Add a room type" : room.data!.name}</PageTitle>
-      <RoomForm room={room.data} amenities={amenities.data ?? []} onAmenitiesChanged={amenities.reload} onSaved={room.reload} />
-      {!isNew && room.data && (
-        <>
-          <SetupsCard room={room.data} onChanged={room.reload} />
-          <Card>
-            <h2 className="mb-3 text-lg font-bold">Photos</h2>
-            <p className="mb-3 text-sm text-stone-600">The first photo is the main one. Drag, or use the arrows, to change the order.</p>
-            <PhotoManager photos={room.data.photos} target={{ roomTypeId: room.data.id }} onChanged={room.reload} />
-          </Card>
-        </>
-      )}
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <RoomForm room={room.data} amenities={amenities.data ?? []} onAmenitiesChanged={amenities.reload} onSaved={room.reload} />
+        {!isNew && room.data && (
+          <div className="space-y-6">
+            <Card>
+              <h2 className="mb-1 text-lg font-bold">Photos</h2>
+              <p className="mb-3 text-sm text-stone-600">The first photo is the main one. Drag photos, or use the arrows, to change the order.</p>
+              <PhotoManager photos={room.data.photos} target={{ roomTypeId: room.data.id }} name={room.data.name} onChanged={room.reload} />
+            </Card>
+            <SetupsCard room={room.data} onChanged={room.reload} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

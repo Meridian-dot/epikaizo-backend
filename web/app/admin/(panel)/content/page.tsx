@@ -26,8 +26,10 @@ export default function ContentPage() {
   const [open, setOpen] = useState<PageContent["key"]>("home");
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div>
       <PageTitle>Website text and photos</PageTitle>
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+      <div className="space-y-6">
       {pages.loading && <Loading />}
       {pages.error && <ErrorBox message={pages.error} onRetry={pages.reload} />}
 
@@ -42,14 +44,16 @@ export default function ContentPage() {
           {pages.data.filter((p) => p.key === open).map((p) => <PageEditor key={p.key} page={p} onSaved={pages.reload} />)}
         </>
       )}
+      </div>
 
       <Card>
         <h2 className="mb-1 text-lg font-bold">Gallery photos</h2>
         <p className="mb-3 text-sm text-stone-600">These show in the website&apos;s gallery, in this order.</p>
         {gallery.loading && <Loading />}
         {gallery.error && <ErrorBox message={gallery.error} onRetry={gallery.reload} />}
-        {gallery.data && <PhotoManager photos={gallery.data} target={{ isGallery: true }} onChanged={gallery.reload} />}
+        {gallery.data && <PhotoManager photos={gallery.data} target={{ isGallery: true }} name="Epikaizo Guest House" onChanged={gallery.reload} />}
       </Card>
+      </div>
     </div>
   );
 }

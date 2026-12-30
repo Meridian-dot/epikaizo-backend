@@ -29,6 +29,27 @@
       "when": 1797329404841,
       "tag": "0003_public_bookings",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798616131354,
+      "tag": "0004_dashboard_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798658632096,
+      "tag": "0005_food_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798658632713,
+      "tag": "0006_real_rooms_and_texts",
+      "breakpoints": true
     }
   ]
 }

@@ -5,8 +5,8 @@ import { api, ApiError } from "./api";
 import * as mock from "./admin-mock-data";
 import type {
   AdminRoom, AdminSetup, Amenity, BlockedDate, Brief, CalendarData, Stats, StatsDays, TableBookingSource, BookingAction, BookingStatus, ContentKey, IsoDate, MenuCategory,
-  MenuItem, Order, OrderStatus, OrderType, PageContent, PageSection, Paged, Photo, Role, RoomBooking, SiteSettings,
-  Summary, TableBooking, Upload, User,
+  EventEnquiry, MenuItem, Order, OrderStatus, OrderType, PageContent, PageSection, Paged, Photo, Role, RoomBooking, SiteSettings,
+  Summary, TableBooking, Upload, User, Diagnostics, MenuKind, Notifications, PeriodBookings, TableBlock,
 } from "@/types/api";
 
 // ---------------------------------------------------------------------------
@@ -270,19 +270,19 @@ export const getCategories = () =>
         .sort((a, b) => a.sortOrder - b.sortOrder))
     : call<MenuCategory[]>("/admin/menu/categories");
 
-export const createCategory = (name: string) =>
+export const createCategory = (name: string, kind: MenuKind = "food") =>
   mocked("menu")
     ? fake(() => {
-        const c: MenuCategory = { id: nextId(mock.menuCategories), name, sortOrder: mock.menuCategories.length + 1, itemCount: 0 };
+        const c: MenuCategory = { id: nextId(mock.menuCategories), name, sortOrder: mock.menuCategories.length + 1, itemCount: 0, kind };
         mock.menuCategories.push(c);
         return c;
       })
-    : call<MenuCategory>("/admin/menu/categories", json("POST", { name }));
+    : call<MenuCategory>("/admin/menu/categories", json("POST", { name, kind }));
 
-export const renameCategory = (id: number, name: string) =>
+export const updateCategory = (id: number, changes: { name?: string; kind?: MenuKind }) =>
   mocked("menu")
-    ? fake(() => { const c = mock.menuCategories.find((x) => x.id === id); if (!c) throw notFound(); c.name = name; return c; })
-    : call<MenuCategory>(`/admin/menu/categories/${id}`, json("PATCH", { name }));
+    ? fake(() => { const c = mock.menuCategories.find((x) => x.id === id); if (!c) throw notFound(); Object.assign(c, changes); return c; })
+    : call<MenuCategory>(`/admin/menu/categories/${id}`, json("PATCH", changes));
 
 export const deleteCategory = (id: number) =>
   mocked("menu")
@@ -398,6 +398,11 @@ export const getTableBookings = (f: TableBookingFilters = {}) =>
         return page(list, f.page, f.pageSize);
       })
     : call<Paged<TableBooking>>(`/admin/bookings/tables?${toQuery(f)}`);
+
+export const getTableBooking = (id: number) =>
+  mocked("tableBookings")
+    ? fake(() => { const b = mock.tableBookings.find((x) => x.id === id); if (!b) throw notFound(); return b; })
+    : call<TableBooking>(`/admin/bookings/tables/${id}`);
 
 export const decideTableBooking = (id: number, action: BookingAction, message?: string) =>
   mocked("tableBookings")
@@ -597,6 +602,7 @@ export const getBrief = () =>
           guestsInHouse: inHouse.reduce((n, b) => n + b.guests, 0),
           arrivals: ok.filter((b) => b.checkIn === today), departures: ok.filter((b) => b.checkOut === today),
           arrivalsTomorrow: ok.filter((b) => b.checkIn === isoPlus(today, 1)).length,
+          arrivalsTomorrowList: ok.filter((b) => b.checkIn === isoPlus(today, 1)),
           offsiteTonight: offsite, tablesToday,
           coversToday: tablesToday.filter((b) => b.status === "confirmed").reduce((n, b) => n + b.partySize, 0),
           mealsDue: mock.orders.filter((o) => ["received", "accepted", "ready", "out_for_delivery"].includes(o.status)),
@@ -644,6 +650,75 @@ export const getCalendar = (from: IsoDate, to: IsoDate) =>
           rooms: mock.roomBookings.filter((b) => live(b.status) && b.checkIn <= to && b.checkOut >= from),
           tables: mock.tableBookings.filter((b) => live(b.status) && b.date >= from && b.date < to),
           blocks: mock.blockedDates.filter((b) => b.startDate < to && b.endDate > from),
+          tableBlocks: mock.tableBlocks.filter((b) => b.startDate < to && b.endDate > from),
         };
       })
     : call<CalendarData>(`/admin/calendar?from=${from}&to=${to}`);
+
+// Every booking behind one bar of the dashboard's charts. to is NOT included.
+export const getPeriodBookings = (from: IsoDate, to: IsoDate) =>
+  mocked("roomBookings")
+    ? fake((): PeriodBookings => {
+        const made = (b: { createdAt: string }) => b.createdAt.slice(0, 10) >= from && b.createdAt.slice(0, 10) < to;
+        return {
+          from, to,
+          made: { rooms: mock.roomBookings.filter(made), tables: mock.tableBookings.filter(made) },
+          takingPlace: {
+            rooms: mock.roomBookings.filter((b) => b.status === "confirmed" && b.checkIn < to && b.checkOut > from),
+            tables: mock.tableBookings.filter((b) => ["pending", "confirmed"].includes(b.status) && b.date >= from && b.date < to),
+            offsite: mock.blockedDates.filter((b) => b.source === "offsite" && b.startDate < to && b.endDate > from),
+          },
+        };
+      })
+    : call<PeriodBookings>(`/admin/bookings/period?from=${from}&to=${to}`);
+
+// ---------------------------------------------------------------------------
+// Blocked restaurant seats
+// ---------------------------------------------------------------------------
+export const getTableBlocks = (from: IsoDate) =>
+  mocked("blocked") ? fake(() => mock.tableBlocks.filter((b) => b.endDate > from)) : call<TableBlock[]>(`/admin/table-blocks?from=${from}`);
+
+export const createTableBlock = (body: Omit<TableBlock, "id">) =>
+  mocked("blocked")
+    ? fake(() => { const b: TableBlock = { id: nextId(mock.tableBlocks), ...body }; mock.tableBlocks.push(b); return b; })
+    : call<TableBlock>("/admin/table-blocks", json("POST", body));
+
+export const deleteTableBlock = (id: number) =>
+  mocked("blocked")
+    ? fake(() => { mock.tableBlocks.splice(mock.tableBlocks.findIndex((b) => b.id === id), 1); })
+    : call<void>(`/admin/table-blocks/${id}`, { method: "DELETE" });
+
+// ---------------------------------------------------------------------------
+// Notifications (the bell) and the developer page
+// ---------------------------------------------------------------------------
+export const getNotifications = () =>
+  mocked("summary")
+    ? fake((): Notifications => ({
+        emailsOn: false, emails: [],
+        items: [
+          ...mock.roomBookings.map((b) => ({ type: "room" as const, id: b.id, reference: b.reference, guestName: b.guestName, date: b.checkIn, detail: b.roomType.name, status: b.status, createdAt: b.createdAt })),
+          ...mock.tableBookings.map((b) => ({ type: "table" as const, id: b.id, reference: b.reference, guestName: b.guestName, date: b.date, detail: `${b.timeSlot}, ${b.partySize} people`, status: b.status, createdAt: b.createdAt })),
+        ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 20),
+      }))
+    : call<Notifications>("/admin/notifications");
+
+export const getDiagnostics = () =>
+  mocked("summary")
+    ? fake((): Diagnostics => ({
+        api: { environment: "practice mode", node: "-", uptimeSeconds: 0, address: "-" },
+        database: { ok: false, responseMs: 0, version: "-", migrations: null },
+        photos: { storage: "disk", ok: false, total: 0, brokenLinks: 0 },
+        emails: { on: false, staffRecipients: 0, dashboardLink: false, sent30Days: 0, failed30Days: 0 },
+      }))
+    : call<Diagnostics>("/admin/diagnostics");
+
+// ---------------------------------------------------------------------------
+// Meetings and events enquiries from the website
+// ---------------------------------------------------------------------------
+export const getEnquiries = (status?: "new" | "handled") =>
+  mocked("orders")
+    ? fake(() => page<EventEnquiry>([], 1, 100))
+    : call<Paged<EventEnquiry>>(`/admin/event-enquiries?${toQuery({ status, pageSize: 100 })}`);
+
+export const setEnquiryStatus = (id: number, status: "new" | "handled") =>
+  call<EventEnquiry>(`/admin/event-enquiries/${id}`, json("PATCH", { status }));

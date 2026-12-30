@@ -6,6 +6,7 @@
 //   GET /public/menu           categories with items
 //   GET /public/content/:key   page text (home, about, rooms, restaurant, events, contact)
 //   GET /public/settings       contact details, hours, ordering times
+//   GET /public/gallery        the dashboard's gallery photos
 //   POST /public/visits        counts a page view for the dashboard's stats
 import { Router } from "express";
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
@@ -14,6 +15,7 @@ import { db } from "../db/index.js";
 import { menuCategories, menuItems, pageContent, photos, roomSetups, roomTypes, siteSettings, siteVisits } from "../db/schema.js";
 import { HttpError } from "../middleware/errors.js";
 import { CONTENT_KEYS } from "../lib/content.js";
+import { ROOM_COUNT } from "../lib/rooms.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "../lib/settings.js";
 
 export const publicRouter = Router();
@@ -99,6 +101,12 @@ publicRouter.get("/menu", async (_req, res) => {
   );
 });
 
+// The dashboard's gallery photos (Website page), in the order set there.
+publicRouter.get("/gallery", async (_req, res) => {
+  const rows = await db.select().from(photos).where(eq(photos.isGallery, true)).orderBy(asc(photos.sortOrder), asc(photos.id));
+  res.json(rows.map(toPhoto));
+});
+
 publicRouter.get("/content/:key", async (req, res) => {
   const { key } = z.object({ key: z.enum(CONTENT_KEYS) }).parse(req.params);
   const page = await db.query.pageContent.findFirst({ where: eq(pageContent.key, key) });
@@ -114,8 +122,7 @@ publicRouter.get("/content/:key", async (req, res) => {
 });
 
 // The website's PublicSettings shape, built from the dashboard's settings.
-// lateCheckOutFeePerHour, freeChildAgeMax and hallCapacity are not in the dashboard yet:
-// PLACEHOLDER values until the client confirms them.
+// lateCheckOutFeePerHour, freeChildAgeMax and hallCapacity are the client's values; the dashboard can't change them yet.
 publicRouter.get("/settings", async (_req, res) => {
   const row = await db.query.siteSettings.findFirst({ where: eq(siteSettings.id, 1) });
   const s = row ? SiteSettingsSchema.parse(row.data) : DEFAULT_SETTINGS;
@@ -128,9 +135,11 @@ publicRouter.get("/settings", async (_req, res) => {
     instagramUrl: s.links.instagram,
     checkInTime: s.checkInTime,
     checkOutTime: s.checkOutTime,
-    lateCheckOutFeePerHour: 50, // PLACEHOLDER
-    freeChildAgeMax: 12, // PLACEHOLDER
-    hallCapacity: 60, // PLACEHOLDER
+    lateCheckOutFeePerHour: 50,
+    freeChildAgeMax: 12,
+    hallCapacity: 60,
+    hallAreaM2: s.hallAreaM2,
+    roomCount: ROOM_COUNT,
     restaurant: {
       openingTime: s.restaurant.openingTime,
       closingTime: s.restaurant.closingTime,

@@ -1,6 +1,6 @@
-# Epikaizo Guesthouse website
+# Epikaizo Guest House website
 
-Meridian build for Epikaizo Guesthouse: public site, room and restaurant booking requests, and an admin area for staff.
+Meridian build for Epikaizo Guest House: public site, room and restaurant booking requests, and an admin area for staff.
 
 | Folder | What | Owner |
 | --- | --- | --- |

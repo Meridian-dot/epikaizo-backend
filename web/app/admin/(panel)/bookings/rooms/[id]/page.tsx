@@ -7,6 +7,7 @@ import { useLoad } from "@/lib/use-load";
 import { money, niceDate, windhoekTime } from "@/lib/format";
 import { useAdmin } from "@/components/admin/AdminContext";
 import { BookingActions } from "@/components/admin/BookingActions";
+import { PrintBooking } from "@/components/admin/PrintBooking";
 import { Card, ErrorBox, Loading, PageTitle, StatusBadge } from "@/components/admin/ui";
 
 export default function RoomBookingDetail() {
@@ -16,28 +17,32 @@ export default function RoomBookingDetail() {
 
   if (booking.loading && !booking.data) return <Loading />;
   if (booking.error && !booking.data)
-    return <div className="space-y-3"><ErrorBox message={booking.error} /><Link href="/admin/bookings/rooms" className="underline">← Back to the list</Link></div>;
+    return <div className="space-y-3"><ErrorBox message={booking.error} /><Link href="/admin/calendar" className="underline">← Back to the calendar</Link></div>;
   const b = booking.data!;
 
-  const rows: [string, string][] = [
-    ["Reference", b.reference],
+  const guestRows: [string, string][] = [
+    ["Name", b.guestName],
     ["Room", b.roomType.name],
     ["Bed setup", b.setup.name],
     ["Arrives", niceDate(b.checkIn)],
     ["Leaves", niceDate(b.checkOut)],
     ["Nights", String(b.nights)],
-    ["Guests", String(b.guests)],
+    ["Guests", `${b.guests}${b.childrenUnder12 ? ` and ${b.childrenUnder12} under 12` : ""}`],
     // Totals always come from the API, never calculated here.
     ["Price", `${money(b.pricePerNight)} per night, ${money(b.totalPrice)} in total (paid on arrival)`],
+  ];
+  const staffRows: [string, string][] = [
     ["Phone", b.phone],
     ["Email", b.email],
     ["Requested", windhoekTime(b.createdAt)],
     ...(b.decidedAt ? [["Answered", `${windhoekTime(b.decidedAt)} by ${b.decidedBy?.name ?? "someone"}`] as [string, string]] : []),
   ];
+  const rows: [string, string][] = [["Reference", b.reference], ...guestRows.slice(1), ...staffRows];
 
   return (
-    <div className="max-w-2xl space-y-4">
-      <Link href="/admin/bookings/rooms" className="text-sm underline">← All room bookings</Link>
+    <div>
+    <div className="mx-auto max-w-3xl space-y-4 print:hidden">
+      <Link href={`/admin/calendar?date=${b.checkIn}`} className="text-sm underline">← Calendar</Link>
       <PageTitle action={<StatusBadge status={b.status} />}>{b.guestName}</PageTitle>
 
       {b.status === "pending" && b.expiresAt && (
@@ -68,9 +73,15 @@ export default function RoomBookingDetail() {
       <BookingActions
         status={b.status}
         guestName={b.guestName}
+        email={b.email}
+        phone={b.phone}
         decide={(action, message) => decideRoomBooking(b.id, action, message)}
         onDone={() => { booking.reload(); refreshSummary(); }}
       />
+    </div>
+      <div className="mx-auto mt-4 max-w-3xl print:m-0 print:max-w-none">
+        <PrintBooking title="Room booking" reference={b.reference} status={b.status} guestRows={guestRows} staffRows={staffRows} guestNote={b.notes} />
+      </div>
     </div>
   );
 }

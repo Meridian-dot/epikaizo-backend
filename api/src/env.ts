@@ -19,6 +19,16 @@ const EnvSchema = z.object({
   // Required on Render (its disk is wiped on every restart). Leave empty locally
   // to keep photos in UPLOAD_DIR instead.
   CLOUDINARY_URL: z.union([z.literal(""), z.string().startsWith("cloudinary://")]).optional(),
+  // Set by Render itself: the service's https address. Used for photo links when PUBLIC_API_URL is empty.
+  RENDER_EXTERNAL_URL: z.union([z.literal(""), z.string().url()]).optional(),
+  // Booking emails, sent through Brevo (brevo.com). Emails are off until both BREVO_API_KEY
+  // and EMAIL_FROM are set. EMAIL_FROM must be a sender verified in Brevo.
+  BREVO_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.union([z.literal(""), z.string().email()]).optional(),
+  // Who is told about new bookings, comma-separated. Empty = the email on the dashboard's Settings page.
+  BOOKING_ALERT_EMAILS: z.string().optional(),
+  // The dashboard's address, for the link in staff emails, e.g. https://admin.example.com
+  DASHBOARD_URL: z.union([z.literal(""), z.string().url()]).optional(),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

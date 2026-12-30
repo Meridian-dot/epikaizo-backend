@@ -12,7 +12,18 @@
 export interface SeatedBooking {
   timeSlot: string; // "HH:MM" or "HH:MM:SS" (Postgres time)
   partySize: number;
+  endTime?: string; // set for blocked seats, which end at a fixed time instead of after a sitting
 }
+
+export interface SeatBlock {
+  startTime: string;
+  endTime: string;
+  seats: number | null; // null = the whole restaurant
+}
+
+/** Blocked seats, in the same shape as bookings so the maths below counts both. */
+export const blocksAsSeated = (blocks: SeatBlock[], allSeats: number): SeatedBooking[] =>
+  blocks.map((b) => ({ timeSlot: b.startTime, endTime: b.endTime, partySize: b.seats ?? allSeats }));
 
 export interface RestaurantRules {
   openingTime: string; // "HH:MM"
@@ -41,7 +52,8 @@ export function startTimes(rules: RestaurantRules): string[] {
 export function seatsTakenAt(minute: number, bookings: SeatedBooking[], diningMinutes: number): number {
   return bookings.reduce((sum, b) => {
     const start = toMinutes(b.timeSlot);
-    return start <= minute && minute < start + diningMinutes ? sum + b.partySize : sum;
+    const end = b.endTime ? toMinutes(b.endTime) : start + diningMinutes;
+    return start <= minute && minute < end ? sum + b.partySize : sum;
   }, 0);
 }
 

@@ -1,7 +1,7 @@
 // Tests for restaurant seat counting. Run with: npm test
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { seatsLeftFor, slotsForDay, startTimes, toMinutes, toTime, type RestaurantRules } from "./tables.js";
+import { blocksAsSeated, seatsLeftFor, slotsForDay, startTimes, toMinutes, toTime, type RestaurantRules } from "./tables.js";
 
 const rules: RestaurantRules = {
   openingTime: "18:00",
@@ -71,5 +71,20 @@ describe("slotsForDay", () => {
     const at = (t: string) => slots.find((s) => s.time === t);
     assert.deepEqual(at("18:00"), { time: "18:00", seatsLeft: 2, available: false });
     assert.deepEqual(at("21:00"), { time: "21:00", seatsLeft: 20, available: true });
+  });
+});
+
+describe("blocked seats", () => {
+  it("closes the whole restaurant only between the block's times", () => {
+    const b = blocksAsSeated([{ startTime: "19:00:00", endTime: "20:00:00", seats: null }], 20);
+    assert.equal(seatsLeftFor("19:00", b, rules), 0);
+    assert.equal(seatsLeftFor("18:00", b, rules), 0); // would still be seated when the block starts
+    assert.equal(seatsLeftFor("20:00", b, rules), 20);
+  });
+
+  it("adds up with bookings when only some seats are blocked", () => {
+    const seated = [{ timeSlot: "18:00", partySize: 5 }, ...blocksAsSeated([{ startTime: "18:00", endTime: "22:00", seats: 8 }], 20)];
+    assert.equal(seatsLeftFor("18:30", seated, rules), 7);
+    assert.equal(seatsLeftFor("20:00", seated, rules), 12);
   });
 });

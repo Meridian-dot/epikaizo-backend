@@ -9,7 +9,7 @@ import type { AdminRoom, IsoDate } from "@/types/api";
 import { createBlockedDate, createTableBooking, type StaffTableBookingInput } from "@/lib/admin-api";
 import { errorMessage, fieldErrors } from "@/lib/use-load";
 import { blockedLabel, plusDays } from "@/lib/format";
-import { Button, Card, ErrorBox, Field, inputClass, SuccessBox } from "./ui";
+import { Button, ErrorBox, Field, inputClass, SuccessBox } from "./ui";
 
 const CHANNELS = ["Phone", "Walk-in", "WhatsApp", "Booking.com", "Airbnb", "Expedia", "Travel agent", "Other"];
 
@@ -50,15 +50,14 @@ export function OffsiteRoomForm({ rooms, firstNight, onSaved }: { rooms: AdminRo
   }
 
   return (
-    <Card>
-      <form id="offsite" onSubmit={submit} className="space-y-4 scroll-mt-20">
+      <form onSubmit={submit} className="space-y-4">
         <div>
           <h2 className="text-lg font-bold">Mark a room booked off-site</h2>
           <p className="text-sm text-stone-600">For bookings by phone, walk-in or another website. The room becomes unavailable on the website for those nights.</p>
         </div>
         {error && <ErrorBox message={error} />}
         {done && <SuccessBox message={done} />}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Room type" error={errors.roomTypeId}>
             <select className={inputClass} value={form.roomTypeId} onChange={(e) => setForm({ ...form, roomTypeId: e.target.value })}>
               <option value="">Choose…</option>
@@ -85,7 +84,6 @@ export function OffsiteRoomForm({ rooms, firstNight, onSaved }: { rooms: AdminRo
         </div>
         <Button type="submit" busy={busy}>Mark as booked</Button>
       </form>
-    </Card>
   );
 }
 
@@ -119,15 +117,14 @@ export function OffsiteTableForm({ date, onSaved }: { date?: IsoDate; onSaved: (
   }
 
   return (
-    <Card>
-      <form id="offsite" onSubmit={submit} className="space-y-4 scroll-mt-20">
+      <form onSubmit={submit} className="space-y-4">
         <div>
           <h2 className="text-lg font-bold">Add a phone or walk-in table booking</h2>
           <p className="text-sm text-stone-600">Saved as confirmed, so those seats are taken for online bookings too.</p>
         </div>
         {error && <ErrorBox message={error} />}
         {done && <SuccessBox message={done} />}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Date" error={errors.date}>
             <input type="date" className={inputClass} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
           </Field>
@@ -156,6 +153,5 @@ export function OffsiteTableForm({ date, onSaved }: { date?: IsoDate; onSaved: (
         </Field>
         <Button type="submit" busy={busy}>Add booking</Button>
       </form>
-    </Card>
   );
 }

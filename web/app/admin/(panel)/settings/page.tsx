@@ -12,10 +12,12 @@ export default function SettingsPage() {
   const { user } = useAdmin();
   if (user.role !== "manager") return <ErrorBox message="Only a manager can see this page." />;
   return (
-    <div className="max-w-3xl space-y-6">
+    <div>
       <PageTitle>Settings</PageTitle>
-      <SettingsCard />
-      <UsersCard me={user} />
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <SettingsCard />
+        <UsersCard me={user} />
+      </div>
     </div>
   );
 }
@@ -66,7 +68,7 @@ function SettingsForm({ initial }: { initial: SiteSettings }) {
   return (
     <form onSubmit={save} className="space-y-4">
       {error && <ErrorBox message={error} />}
-      {saved && <SuccessBox message="Saved. The website will show it within 5 minutes." />}
+      {saved && <SuccessBox message="Saved. The website shows it on the next page load." />}
 
       <Card>
         <h2 className="mb-3 text-lg font-bold">Contact details</h2>
@@ -86,6 +88,14 @@ function SettingsForm({ initial }: { initial: SiteSettings }) {
           <Box label="Check-in from"><input type="time" className={inputClass} value={s.checkInTime} onChange={(e) => { setSaved(false); setS({ ...s, checkInTime: e.target.value }); }} /></Box>
           <Box label="Check-out by"><input type="time" className={inputClass} value={s.checkOutTime} onChange={(e) => { setSaved(false); setS({ ...s, checkOutTime: e.target.value }); }} /></Box>
         </div>
+      </Card>
+
+      <Card>
+        <h2 className="mb-3 text-lg font-bold">Meetings and events</h2>
+        <Box label="Hall size (m²)" hint="Leave empty to keep it off the website.">
+          <input className={inputClass} inputMode="numeric" value={s.hallAreaM2 ?? ""}
+            onChange={(e) => { const v = Number(e.target.value); setSaved(false); setS({ ...s, hallAreaM2: e.target.value === "" || !Number.isFinite(v) ? null : v }); }} />
+        </Box>
       </Card>
 
       <Card>

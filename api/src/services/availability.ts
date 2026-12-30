@@ -74,6 +74,19 @@ export function computeNights(input: {
   });
 }
 
+/**
+ * Rooms still free per type, and how many of them can take a queen bed.
+ * Every physical room can be made up in any setup of its type, and a booking uses one room
+ * whatever the setup. So 7 twins in the 10 standard rooms leave 3 standard rooms for a queen
+ * bed, plus the 2 family rooms: 5. A setup counts as a queen setup if its name says "queen".
+ */
+export function freeRoomsByBed(types: { available: number; setupNames: string[] }[]): { total: number; queen: number } {
+  return {
+    total: types.reduce((n, t) => n + t.available, 0),
+    queen: types.filter((t) => t.setupNames.some((s) => /queen/i.test(s))).reduce((n, t) => n + t.available, 0),
+  };
+}
+
 /** The smallest number of free rooms on any night of the stay. 0 means the stay cannot be booked. */
 export function minAvailable(nights: NightAvailability[]): number {
   return nights.length === 0 ? 0 : Math.min(...nights.map((n) => n.available));
