@@ -51,7 +51,7 @@ const email = z.string().trim().toLowerCase().max(200).email("Please give a vali
 const optionalEmail = z.union([z.literal(""), email]).optional().default("");
 const notes = (max: number) => z.string().trim().max(max).optional().default("");
 
-async function loadSettings(): Promise<SiteSettings> {
+export async function loadSettings(): Promise<SiteSettings> {
   const row = await db.query.siteSettings.findFirst({ where: eq(siteSettings.id, 1) });
   return row ? SiteSettingsSchema.parse(row.data) : DEFAULT_SETTINGS;
 }
@@ -237,7 +237,7 @@ publicRequestsRouter.get("/free-rooms", async (req, res) => {
 // ---------- Table bookings ----------
 
 /** What takes seats on a date: pending and confirmed bookings from any source, and seats staff blocked. */
-async function seatedOn(dbOrTx: Pick<typeof db, "select">, day: string, allSeats: number): Promise<SeatedBooking[]> {
+export async function seatedOn(dbOrTx: Pick<typeof db, "select">, day: string, allSeats: number): Promise<SeatedBooking[]> {
   const blocks = await dbOrTx
     .select({ startTime: tableBlocks.startTime, endTime: tableBlocks.endTime, seats: tableBlocks.seats })
     .from(tableBlocks)

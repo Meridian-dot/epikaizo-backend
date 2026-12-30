@@ -83,6 +83,11 @@ adminOrdersRouter.patch("/orders/:id", requireStaff, async (req, res) => {
   if (!current) throw new HttpError(404, "not_found", "That order no longer exists.");
   const conflict = () => new HttpError(409, "invalid_state", "Someone else has already moved this order on. It has been reloaded.");
   if (!nextSteps(current.status, current.type).includes(status)) throw conflict();
+  if (status === "accepted" && current.tableBookingId) {
+    const table = await db.query.tableBookings.findFirst({ where: eq(tableBookings.id, current.tableBookingId) });
+    if (table?.status !== "confirmed")
+      throw new HttpError(409, "invalid_state", `This food goes with table ${table?.reference ?? ""}, which isn't confirmed yet. Confirm the table first.`);
+  }
   let ready = current.estimatedReadyAt;
   if (status === "accepted" && current.type !== "table") {
     const row = await db.query.siteSettings.findFirst({ where: eq(siteSettings.id, 1) });
@@ -97,7 +102,7 @@ adminOrdersRouter.patch("/orders/:id", requireStaff, async (req, res) => {
     .returning({ id: foodOrders.id });
   if (!moved.length) throw conflict();
   const [order] = await loadOrders(eq(foodOrders.id, id), 1);
-  if (status === "accepted" || status === "declined" || status === "cancelled")
+  if (status !== "received" && status !== "completed")
     void emailOrderUpdate({ ...order, email: order.email ?? "", status, message });
   res.json(order);
 });

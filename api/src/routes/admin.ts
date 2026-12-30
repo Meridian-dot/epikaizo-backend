@@ -30,7 +30,7 @@ import {
   tableBookings,
 } from "../db/schema.js";
 import { HttpError } from "../middleware/errors.js";
-import { requireManager, requireStaff } from "../middleware/auth.js";
+import { endOtherSessions, requireManager, requireStaff, SESSION_COOKIE } from "../middleware/auth.js";
 import { CONTENT_KEYS, sectionsToBody } from "../lib/content.js";
 import { emailDecision, roomDetails, tableDetails } from "../lib/booking-emails.js";
 import { emailsOn } from "../lib/email.js";
@@ -38,6 +38,8 @@ import { guessMenuKind } from "../lib/menu.js";
 import { DEFAULT_SETTINGS, SiteSettingsSchema } from "../lib/settings.js";
 import { loadTableBlocks } from "../services/table-blocks.js";
 import { loadOrders, OPEN_ORDERS } from "./admin-orders.js";
+import { loadSettings, seatedOn } from "./public-requests.js";
+import { seatsLeftFor } from "../services/tables.js";
 import { deleteUploadedFile, uploadPhoto } from "../lib/uploads.js";
 import { getRoomAvailability, minAvailable } from "../services/availability.js";
 
@@ -68,7 +70,7 @@ adminRouter.get("/summary", async (_req, res) => {
   const n = async (table: typeof roomBookings | typeof tableBookings, where: SQL | undefined) =>
     (await db.select({ n: count() }).from(table).where(where))[0].n;
   res.json({
-    pendingRoomRequests: await n(roomBookings, eq(roomBookings.status, "pending")),
+    pendingRoomRequests: await n(roomBookings, inArray(roomBookings.status, ["pending", "expired"])), // both still need an answer
     pendingTableRequests: await n(tableBookings, eq(tableBookings.status, "pending")),
     arrivalsToday: await n(roomBookings, and(eq(roomBookings.status, "confirmed"), eq(roomBookings.checkIn, today))),
     departuresToday: await n(roomBookings, and(eq(roomBookings.status, "confirmed"), eq(roomBookings.checkOut, today))),
@@ -565,6 +567,8 @@ adminRouter.patch("/users/:id", requireManager, async (req, res) => {
     ? await db.update(adminUsers).set(changes).where(eq(adminUsers.id, userId)).returning(userColumns)
     : await db.select(userColumns).from(adminUsers).where(eq(adminUsers.id, userId));
   if (!u) throw notFound("That login");
+  // A new password also logs that person out on every other device.
+  if (password) await endOtherSessions(userId, userId === req.user!.id ? req.cookies?.[SESSION_COOKIE] : undefined);
   res.json(u);
 });
 
@@ -587,7 +591,7 @@ const ACTION_RESULT = { confirm: "confirmed", decline: "declined", cancel: "canc
 const ALLOWED: Record<Status, (keyof typeof ACTION_RESULT)[]> = {
   pending: ["confirm", "decline"],
   confirmed: ["cancel"],
-  expired: ["confirm"],
+  expired: ["confirm", "decline"],
   declined: [],
   cancelled: [],
 };
@@ -864,7 +868,20 @@ adminRouter.post("/blocked-dates", async (req, res) => {
   const room = await db.query.roomTypes.findFirst({ where: eq(roomTypes.id, body.roomTypeId) });
   if (!room) throw new HttpError(400, "invalid_input", "Some fields are invalid", { roomTypeId: ["Choose a room."] });
   if (body.units > room.totalUnits) throw new HttpError(409, "unavailable", `${room.name} only has ${room.totalUnits} rooms.`);
-  const [b] = await db.insert(blockedDates).values(body).returning();
+  const b = await db.transaction(async (tx) => {
+    // Same lock as a booking, so a phone booking and a website booking can't both take the last room.
+    await tx.select({ id: roomTypes.id }).from(roomTypes).where(eq(roomTypes.id, room.id)).for("update");
+    const availability = await getRoomAvailability(tx, room.id, body.startDate, body.endDate);
+    const short = availability?.nights.find((n) => n.available < body.units);
+    if (short)
+      throw new HttpError(
+        409,
+        "unavailable",
+        `${room.name}: ${short.available === 0 ? "none are" : `only ${short.available} ${short.available === 1 ? "is" : "are"}`} free on the night of ${short.date}. Choose fewer rooms or other dates, or answer the waiting requests first.`,
+      );
+    const [row] = await tx.insert(blockedDates).values(body).returning();
+    return row;
+  });
   res.status(201).json((await loadBlocked(eq(blockedDates.id, b.id)))[0]);
 });
 
@@ -894,10 +911,20 @@ adminRouter.post("/bookings/tables", async (req, res) => {
       source: z.enum(TABLE_SOURCES),
     })
     .parse(req.body);
+  const rules = (await loadSettings()).restaurant;
+  const saveIfSeatsLeft = <T>(save: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<T>) =>
+    db.transaction(async (tx) => {
+      // Same lock and count as a website table request.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`epk-tables-${body.date}`}))`);
+      const left = seatsLeftFor(body.timeSlot, await seatedOn(tx, body.date, rules.maxCoversPerSlot), rules);
+      if (left < body.partySize)
+        throw new HttpError(409, "unavailable", `Only ${left} seats are free at ${body.timeSlot}. Choose another time or a smaller group.`);
+      return save(tx);
+    });
   for (let attempt = 0; attempt < 5; attempt++) {
     const reference = randomRef("T");
     if (await db.query.tableBookings.findFirst({ where: eq(tableBookings.reference, reference) })) continue;
-    const [b] = await db
+    const [b] = await saveIfSeatsLeft((tx) => tx
       .insert(tableBookings)
       .values({
         reference,
@@ -913,7 +940,7 @@ adminRouter.post("/bookings/tables", async (req, res) => {
         decidedBy: req.user!.id,
         decidedAt: new Date(),
       })
-      .returning();
+      .returning());
     res.status(201).json((await loadTableBookings(eq(tableBookings.id, b.id), 1, 0))[0]);
     return;
   }

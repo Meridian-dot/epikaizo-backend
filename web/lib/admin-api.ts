@@ -356,7 +356,7 @@ export const getRoomBooking = (id: number) =>
 export const allowedActions: Record<BookingStatus, BookingAction[]> = {
   pending: ["confirm", "decline"],
   confirmed: ["cancel"],
-  expired: ["confirm"],
+  expired: ["confirm", "decline"],
   declined: [],
   cancelled: [],
 };

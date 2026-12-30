@@ -18,6 +18,7 @@ import { publicRouter } from "./routes/public.js";
 import { publicRequestsRouter } from "./routes/public-requests.js";
 import { roomsRouter } from "./routes/rooms.js";
 import { serveUploads } from "./lib/uploads.js";
+import { lapseOldRequests } from "./services/lapsed.js";
 
 export function createApp() {
   const app = express();
@@ -41,6 +42,7 @@ export function createApp() {
   // Admin login. /admin/login, /admin/logout and /admin/me are aliases of /auth/*.
   app.use("/auth", authRouter);
   app.use("/admin", authRouter);
+  app.use("/admin", lapseOldRequests); // marks unanswered room requests as expired
   app.use("/admin", adminRequestsRouter); // event enquiries (needs a session)
   app.use("/admin", adminOrdersRouter); // food orders
   app.use("/admin", adminExtrasRouter); // notifications, period lists, blocked seats, diagnostics
